@@ -119,7 +119,7 @@ try {
   const again = await tool('publish.mjs', ['--publish', statusUrl]);
   ok(/already published \(off\)/.test(again.stdout), 'license:publish sends them all again, harmlessly');
   const notYet = await tool('renew.mjs', ['--id', lid]);
-  ok(/Not sent to the website: licensing isn't switched on/.test(notYet.stderr), `with licensing off in plans.js, nothing is sent: ${notYet.stderr.split('\n').at(-2)}`);
+  ok(/Not sent to the website: (there's no website|licensing isn't switched on)/.test(notYet.stderr), `with no website or licensing off in plans.js, nothing is sent: ${notYet.stderr.split('\n').filter((l) => /Not sent/.test(l))[0]}`);
   // A website that refuses (here: no seller key on it) is reported, and the tool exits with an error.
   const bare = { ASSETS: assets({}), LICENSES: kv() };
   const w2 = await loadWorker();
@@ -182,7 +182,7 @@ ok(cfg.kv_namespaces.some((n) => n.binding === 'LICENSES' && /^[0-9a-f]{32}$/.te
 const plansSrc = readFileSync(join(root, 'web/js/plans.js'), 'utf8');
 const configSrc = readFileSync(join(root, 'web/config.js'), 'utf8');
 const site = /^\s*SITE_URL: '([^']*)'/m.exec(configSrc)[1];
-ok(plansSrc.includes(`statusUrl: '${site}license-status/'`), 'kiosks read status files from the website');
+ok(plansSrc.includes(site ? `statusUrl: '${site}license-status/'` : "statusUrl: ''"), site ? 'kiosks read status files from the website' : 'no website: kiosks check licenses offline');
 ok(site === `https://${cfg.name}.mohammadjalbibi.workers.dev/` || !/workers\.dev/.test(site), 'SITE_URL is this Worker (or a custom domain)');
 
 console.log(`site tests passed (${checks} checks)`);

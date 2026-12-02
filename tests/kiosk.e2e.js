@@ -53,7 +53,7 @@ async function open(browser, url, backend, { offline = false, device = null } = 
     }),
   }));
   // The seller's website (CONFIG.SITE_URL): a newer version to offer, and nothing else from the real site.
-  await ctx.route(`${SITE_URL}**`, (route) => (new URL(route.request().url()).pathname === '/latest.json'
+  if (SITE_URL) await ctx.route(`${SITE_URL}**`, (route) => (new URL(route.request().url()).pathname === '/latest.json'
     ? route.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify({ version: '9.9.9', page: SITE_URL, apk: { version: '9.9.9', name: 'visitor-sign-in-9.9.9.apk', size: 12e6, url: `${SITE_URL}downloads/visitor-sign-in-9.9.9.apk` } }) })
     : route.fulfill({ status: 404, body: '' })));
   // Only the backend address is faked: the tablet check's reachability test goes to the real network

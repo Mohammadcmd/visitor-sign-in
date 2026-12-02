@@ -92,7 +92,7 @@ export async function publishTarget() {
   globalThis.localStorage ??= { getItem: () => null, setItem: () => {}, removeItem: () => {} };
   const here = dirname(fileURLToPath(import.meta.url));
   const { PAYWALL } = await import(pathToFileURL(join(here, '../../web/js/plans.js')).href);
-  if (!PAYWALL.statusUrl) return { why: 'PAYWALL.statusUrl in web/js/plans.js is empty' };
+  if (!PAYWALL.statusUrl) return { why: "there's no website (PAYWALL.statusUrl is empty), so kiosks go by the paid-until date in their key" };
   if (!PAYWALL.enabled) return { why: "licensing isn't switched on in web/js/plans.js yet (PAYWALL.enabled)" };
   const mine = createPublicKey(key()).export({ format: 'jwk' });
   if (PAYWALL.publicKey?.x !== mine.x || PAYWALL.publicKey?.y !== mine.y) return { why: "this signing key isn't the one in PAYWALL.publicKey (web/js/plans.js)" };

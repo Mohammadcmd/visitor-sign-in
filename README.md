@@ -33,7 +33,7 @@ How it was designed, and why, is in [docs/PROJECT_HISTORY.md](docs/PROJECT_HISTO
 ## Getting started
 
 1. **Try it:** `npm start`, then open `http://localhost:8080/web/?demo` (sample company, a panel that simulates badge taps, admin PIN `123456`, nothing saved).
-2. **Install it:** open the website on the tablet (`https://visitor-sign-in.mohammadjalbibi.workers.dev/`, see [site/README.md](site/README.md); or with GitHub Pages, `https://<owner>.github.io/<repository>/`). The install page recognizes the device: an Android tablet gets the latest app to download, an iPad gets the kiosk and the Add to Home Screen steps, and a computer shows a QR code to scan with the tablet.
+2. **Install it:** send the customer the APK file (the Android app) and they install it on the tablet. For a door with no tablet, send the screenless file for a PC or Raspberry Pi instead ([server/README.md](server/README.md)). Everything stays local: no website or accounts. A website is optional ([site/README.md](site/README.md)).
 3. **Set it up:** the first setup step checks the tablet (camera, face recognition, badge reader, internet, clock, storage, screen and software) and says how to fix anything. Then a few questions, and you're ready. The [launch checklist](docs/LAUNCH.md) has every step.
 
 ## Setup: the first start
@@ -100,7 +100,7 @@ With Google Sheets, or screenless with a **Raspberry Pi or PC** (below), a busin
 - **Signing out:** the visitor's phone remembers them. "Leaving?" signs them out, and next time "Sign in as Ana Lopez" signs them back in with one tap. Staff can also sign them out on the admin screen, and End of day still applies.
 - **Kept safe:** phones get their own key, and it only signs visitors in and out and records declines. A phone never sees other visitors, the staff list, face data or the admin screen, and it can only sign out the visitor it signed in. To limit a photographed poster, the script accepts at most 60 phone sign-ins in 10 minutes, and **Change the QR code** makes old posters stop working.
 - **Left out on phones:** badges, staff overrides, face recognition and expected-visitor greetings. Staff can still let a declined visitor in from Needs attention.
-- **Where the poster points:** the QR code points at this kiosk on the web. From the Android app, it points at the kiosk on your website (`SITE_URL` in `web/config.js`), or at `PUBLIC_URL` if that's set.
+- **Where the poster points:** with a PC or Raspberry Pi, at its address on the Wi-Fi. With Google Sheets, at the browser kiosk it was made in, `PUBLIC_URL`, or a website (`SITE_URL` in `web/config.js`, empty while everything is local).
 
 ### Screenless: a PC or Raspberry Pi on your Wi-Fi
 
@@ -187,7 +187,7 @@ The kiosk includes per-tablet licensing, **switched off** until you turn it on. 
 - **Keys for one tablet:** each key names a tablet (by its code) and the date it's paid until. You sign them with your own key, and the kiosk checks them offline.
 - **Reminders, a grace period, then a pause:** the admin screen reminds staff before the date and allows a grace period after it. Then new sign-ins pause until the license is renewed.
 - **Nothing is lost while paused:** signing out, the roll call, the admin screen and exports keep working, and records are never deleted.
-- **Renew or switch off from your side:** you can renew a kiosk or switch it off early (for example, after a bounced check). The tools send a small signed status file to your website ([site/](site/README.md)), which accepts only files signed with your key.
+- **Renewing:** send the customer the new key. Kept local, keys are checked offline by their paid-until date. With an optional website ([site/](site/README.md)), you can also renew or switch a kiosk off from your side with small signed status files.
 - **Tools on your computer:** issue, renew, switch off and on, list what's due, and keep a payments ledger with checks included (`npm run license:*`).
 - **A license agreement in setup:** the business accepts it with a name, and the kiosk keeps who and when. Drafts of the agreement and a privacy policy, for a lawyer to review, are in [docs/legal/](docs/legal/README.md).
 

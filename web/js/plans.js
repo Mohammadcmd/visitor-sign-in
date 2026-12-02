@@ -43,7 +43,8 @@ export const PAYWALL = {
   // Your checkout page (a Stripe Payment Link…). Shown as a link and a QR code. Checks are welcome too.
   buyUrl: '',
   // Where kiosks read their license status file: the website's license-status folder (site/README.md).
-  statusUrl: 'https://visitor-sign-in.mohammadjalbibi.workers.dev/license-status/',
+  // Empty (local, no website): licenses are checked offline, by the paid-until date in the key.
+  statusUrl: '',
   // The public half of your signing key, from tools/license/keygen.mjs: { kty: 'EC', crv: 'P-256', x: '…', y: '…' }
   publicKey: null,
 };

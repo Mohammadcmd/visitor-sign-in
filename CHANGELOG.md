@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Kept local: no website**
+- `SITE_URL` (web/config.js) and `PAYWALL.statusUrl` are empty, so the kiosk never calls a website. Update checks fall back to GitHub releases, licenses are checked offline by their paid-until date, and the license tools say why nothing was sent. The website (`site/`) stays available to publish later.
+- The Android app is signed with a permanent release key (kept by the seller), so later versions install as updates.
+
 **Screenless sign-in on a PC or Raspberry Pi, on your Wi-Fi**
 - The PC or Pi shows the sign-in page on the building's Wi-Fi itself (`http://<its address>:8080/`): no website, accounts or tokens, and no internet needed. `npm run server:zip` makes the file to send, with a START HERE note.
 - The poster can show a second QR code that joins the guest Wi-Fi (Admin → Settings → Phone sign-in: the Wi-Fi name and password).

@@ -1,4 +1,6 @@
-# The website (Cloudflare)
+# The website (Cloudflare), optional
+
+> **Not in use: everything is kept local.** `SITE_URL` in `web/config.js` and `statusUrl` in `web/js/plans.js` are empty, so nothing calls a website. Tablets keep records themselves or in Google Sheets, screenless sign-in runs on a PC or Pi on the Wi-Fi, and licenses are checked offline. Publish this later, then set those two addresses, if you want phones on mobile data, remote switch-off, or downloads and update checks from your own site.
 
 Your own website for Visitor Sign-In, on Cloudflare's free plan. It keeps everything working once the GitHub repository is private:
 

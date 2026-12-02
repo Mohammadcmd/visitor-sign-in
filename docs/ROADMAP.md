@@ -71,6 +71,9 @@ This file is the plan and the progress. Each work session updates the checklists
 - [ ] Emails from the Pi (host notifications, alerts, the daily summary)
 - [ ] Try it on a real Raspberry Pi
 
+### Decision: keep it local (December 2026)
+No website for now. Tablets keep their records (or use the customer's Google Sheet), screenless sign-in runs on a PC or Raspberry Pi on the building's Wi-Fi, licenses are checked offline by their paid-until date, and the seller sends the files (the signed APK and the screenless zip) directly. The website below stays built but unpublished (`SITE_URL` and `statusUrl` are empty).
+
 ### Phase 2: selling without Google Play
 - [x] Downloads and update checks from your own website instead of GitHub's public releases (needed once the repository is private): [site/](../site/README.md), at visitor-sign-in.mohammadjalbibi.workers.dev
 - [x] License status files on the website, sent by the license tools and accepted only with your signature

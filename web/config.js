@@ -69,10 +69,11 @@ const saved = connection();
 export const APP_VERSION = '1.1.0';
 
 export const CONFIG = {
-  // The seller's website (site/): the newest version (latest.json) and the app download, the
-  // browser kiosk (web/) and the license status files. Admin → Settings → Diagnostics says
-  // when a new version is out.
-  SITE_URL: 'https://visitor-sign-in.mohammadjalbibi.workers.dev/',
+  // The seller's website (site/, optional): the newest version (latest.json), the browser
+  // kiosk (web/) for phones, and license status files. Empty: everything stays local (the
+  // tablet, or a PC or Raspberry Pi on the building's Wi-Fi) and nothing calls a website.
+  // Set it (such as 'https://visitor-sign-in.example.workers.dev/') once the website is published.
+  SITE_URL: '',
   // Asked instead when the website can't be reached (GitHub owner/repository, while its releases are public).
   UPDATES_FROM: 'Mohammadcmd/visitor-sign-in',
 
