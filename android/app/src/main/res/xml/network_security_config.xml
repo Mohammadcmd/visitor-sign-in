@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The kiosk talks to the business's own Raspberry Pi on the office network,
+  at its local address (http://192.168.1.20:8080/…): there is no https
+  certificate for a local address, so plain http is allowed. The app makes no
+  other network requests.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

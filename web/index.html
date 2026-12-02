@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Visitor Sign-In</title>
-  <meta name="description" content="A visitor sign-in kiosk you set up for your business: screening questions, NFC/RFID badges, visitor photos and Google Sheets.">
+  <meta name="description" content="A visitor sign-in kiosk for Android tablets and a screenless Raspberry Pi: screening questions, NFC/RFID badges, visitor photos and emailed records.">
   <meta name="theme-color" content="#063a6e">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -41,7 +41,7 @@
       </div>
       <ol class="rail-steps" data-setup-rail></ol>
       <div class="rail-tip" data-setup-tip></div>
-      <p class="rail-foot"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Your records stay on this tablet or in your own Google account. Nothing is sent anywhere else.</p>
+      <p class="rail-foot"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>Your records stay on this tablet or on your own Raspberry Pi. Nothing is sent anywhere else.</p>
     </aside>
     <div class="setup-main">
       <header class="bar setup-bar">
@@ -87,6 +87,18 @@
           </div>
           <p class="setup-import">Setting up another tablet, or restoring a backup?
             <label class="link">Import a settings file<input type="file" accept=".json,application/json" data-setup-import hidden></label></p>
+        </div>
+
+        <div class="step" data-sstep="agreement">
+          <h2>License agreement</h2>
+          <p class="hint">Please read the license agreement for <strong data-agreement-company></strong> (version <span data-agreement-version></span>). You can read it again any time in Admin → Settings → License.</p>
+          <div class="agreement-text" data-agreement-text tabindex="0"></div>
+          <label class="field"><span>Your name</span>
+            <input readonly inputmode="none" name="s-agree-name" data-cap="words" maxlength="80" autocomplete="off" placeholder="e.g. Jordan Lee"></label>
+          <button type="button" class="agree toggle" data-agree-toggle role="switch" aria-checked="false">
+            <span class="agree-box" aria-hidden="true">✓</span>
+            <span><strong>I agree to the license agreement on behalf of <span data-agreement-company></span></strong><br><span class="small">And I'm allowed to accept it for this business.</span></span>
+          </button>
         </div>
 
         <div class="step" data-sstep="admin">
@@ -164,7 +176,7 @@
 
         <div class="step" data-sstep="storage">
           <h2>Where should visitor records be kept?</h2>
-          <p class="hint">Pick what suits your business. Both are free, and visitors see the same kiosk either way.</p>
+          <p class="hint">Pick what suits your business. Visitors see the same kiosk either way.</p>
           <div class="options cards2" role="radiogroup" data-storage-choice>
             <button type="button" class="option option-card" role="radio" data-value="local">
               <span class="tag">Simplest</span>
@@ -172,37 +184,36 @@
               <small>Records and photos are saved privately on this tablet. Nothing else to set up.</small>
               <ul class="pros"><li class="pro">Ready right away, no accounts</li><li class="pro">Works without internet</li><li class="con">Only this tablet has the records</li><li class="con">Staff alerts show in the admin screen only</li></ul>
             </button>
-            <button type="button" class="option option-card" role="radio" data-value="cloud">
+            <button type="button" class="option option-card" role="radio" data-value="pi">
               <span class="tag tag-accent">Best for teams</span>
-              <strong>Google Sheets</strong>
-              <small>Every sign-in goes to a Google Sheet you own, with photos in your Google Drive.</small>
-              <ul class="pros"><li class="pro">See visitors from any computer or phone</li><li class="pro">Several tablets share one log</li><li class="pro">Email alerts when someone is declined</li><li class="con">Needs a Google account and about 5 minutes</li></ul>
+              <strong>On a Raspberry Pi</strong>
+              <small>A Raspberry Pi in your office keeps every sign-in and photo. Tablets and office computers reach it over your office network.</small>
+              <ul class="pros"><li class="pro">Several tablets share one log</li><li class="pro">Admin screen on any office computer</li><li class="pro">Emails to hosts and staff, and the records by email</li><li class="con">Needs a Raspberry Pi, installed once</li></ul>
             </button>
           </div>
-          <p class="note info" data-storage-builtin hidden>This app was built already connected to your Google Sheet, so records go there.</p>
+          <p class="note info" data-storage-builtin hidden>This kiosk is connected to your Raspberry Pi, so records are kept there.</p>
         </div>
 
         <div class="step" data-sstep="connect">
-          <h2>Connect your Google Sheet</h2>
-          <p class="hint">You add a small script to a Google Sheet that you own. It takes about 5 minutes, once. Tip: this step is easier on a computer. Open the kiosk there, and tablets connected to the same sheet pick up these settings automatically.</p>
-          <ol class="guide">
-            <li><span class="gnum">1</span><div><strong>Create a Google Sheet</strong> in your Google account and name it, for example "Visitor log". It's private to you.</div></li>
-            <li><span class="gnum">2</span><div><strong>Add the script.</strong> In the sheet, choose <kbd>Extensions</kbd> → <kbd>Apps Script</kbd>, delete the code that's there, paste the kiosk script and click <kbd>Save</kbd>.
-              <div class="row-actions"><button type="button" class="btn-primary" data-copy-script>Copy the script</button><button type="button" class="btn-secondary" data-download-script>Download Code.gs</button></div></div></li>
-            <li><span class="gnum">3</span><div><strong>Deploy it.</strong> Click <kbd>Deploy</kbd> → <kbd>New deployment</kbd>, click the gear and choose <kbd>Web app</kbd>. Set <em>Execute as</em> to <kbd>Me</kbd> and <em>Who has access</em> to <kbd>Anyone</kbd>, then click <kbd>Deploy</kbd>.</div></li>
-            <li><span class="gnum">4</span><div><strong>Allow access.</strong> Choose your account, then <kbd>Advanced</kbd> → <kbd>Go to … (unsafe)</kbd> → <kbd>Allow</kbd>. Google shows this warning for every script you add yourself. The script can only reach this sheet, a photo folder in your Drive, and send the alert emails you choose.</div></li>
-            <li><span class="gnum">5</span><div><strong>Paste the Web app URL</strong> (it ends in <code>/exec</code>) below and tap <em>Connect</em>.</div></li>
+          <h2>Connect to your Raspberry Pi</h2>
+          <p class="hint">The Raspberry Pi keeps the records for every tablet. Plug it into your office network with a cable and switch it on, then connect this tablet to it with its setup link.</p>
+          <ol class="guide" data-connect-how>
+            <li><span class="gnum">1</span><div><strong>Connect this tablet to your office network</strong>, the same one as the Pi (not the visitor Wi-Fi).</div></li>
+            <li><span class="gnum">2</span><div><strong>Get the Pi's setup link.</strong> The installer shows it with a QR code when it finishes, and keeps it in <code>setup-link.html</code> in the Pi's records folder. Already connected another tablet? There: Admin → Settings → Connect another tablet.</div></li>
+            <li><span class="gnum">3</span><div><strong>Scan its QR code</strong>, or paste the link below, and tap <em>Connect</em>.</div></li>
           </ol>
-          <label class="field"><span>Web app URL</span>
-            <input readonly inputmode="none" name="s-url" data-kb="url" maxlength="200" autocomplete="off" placeholder="https://script.google.com/macros/s/…/exec"></label>
+          <label class="field"><span>Setup link</span>
+            <input readonly inputmode="none" name="s-url" data-kb="url" maxlength="300" autocomplete="off" placeholder="http://192.168.1.20:8080/web/?api=…&amp;key=…"></label>
           <div class="row-actions">
+            <button type="button" class="btn-secondary" data-scan-url hidden>Scan the QR code</button>
             <button type="button" class="btn-secondary" data-paste-url>Paste</button>
             <button type="button" class="btn-primary" data-connect>Connect</button>
           </div>
+          <video class="license-scan" data-video="connect" playsinline muted autoplay hidden></video>
           <div class="status" data-connect-status hidden></div>
-          <label class="field" data-key-field hidden><span>Kiosk key from the first tablet</span>
+          <label class="field" data-key-field hidden><span>Kiosk key</span>
             <input readonly inputmode="none" name="s-key" data-kb="url" maxlength="64" autocomplete="off">
-            <small>On the first tablet, open the admin screen → Settings → Connect another tablet.</small></label>
+            <small>The end of the setup link, after <code>key=</code>. It starts with <code>k-</code>.</small></label>
         </div>
 
         <div class="step" data-sstep="screening">
@@ -230,15 +241,15 @@
             <div class="chips" data-decline-presets></div>
             <label class="field" data-alert-field><span>Email alerts to <em>(optional)</em></span>
               <input readonly inputmode="none" name="s-alerts" data-kb="email" maxlength="300" autocomplete="off" placeholder="security@example.com, frontdesk@example.com">
-              <small>Each decline and each alert is emailed here, with the visitor's photo attached. Separate addresses with commas.</small></label>
-            <p class="note" data-alert-local hidden>Records kept on this tablet can't send emails. Declines and alerts show in the admin screen (Needs attention), and a small red dot appears next to the clock until someone reviews them. Choose Google Sheets storage to also get emails.</p>
+              <small>The Raspberry Pi emails each decline and each alert here, with the visitor's photo attached. Separate addresses with commas.</small></label>
+            <p class="note" data-alert-local hidden>Records kept on this tablet can't send emails. Declines and alerts show in the admin screen (Needs attention), and a small red dot appears next to the clock until someone reviews them. With a Raspberry Pi, they are emailed too.</p>
             <p class="note warn">Only ask what your business is required or entitled to ask. Questions about citizenship or health, for example, are usually only appropriate where a law or contract requires them, such as U.S. export-control rules (ITAR / EAR) for defense work.</p>
           </div>
         </div>
 
         <div class="step" data-sstep="hosts">
           <h2>Who do visitors come to see?</h2>
-          <p class="hint">Add the people visitors usually ask for. Their names come up as visitors type, so nobody has to guess the spelling. With Google Sheets, each host also gets an email the moment their visitor signs in.</p>
+          <p class="hint">Add the people visitors usually ask for. Their names come up as visitors type, so nobody has to guess the spelling. With a Raspberry Pi, each host also gets an email the moment their visitor signs in.</p>
           <div class="inline-add host-add">
             <label class="field"><span>Name</span><input readonly inputmode="none" name="s-host-name" data-cap="words" maxlength="60" autocomplete="off" placeholder="e.g. Pat Kim"></label>
             <label class="field"><span>Email <em>(optional)</em></span><input readonly inputmode="none" name="s-host-email" data-kb="email" maxlength="120" autocomplete="off" placeholder="pat@example.com"></label>
@@ -249,7 +260,7 @@
             <span class="agree-box" aria-hidden="true">✓</span>
             <span><strong>Email hosts when their visitor arrives</strong><br><span class="small">"Your visitor has arrived: Ana Lopez from Globex", with the time and badge number. Only for hosts with an email address.</span></span>
           </button>
-          <p class="note" data-notify-local hidden>Records kept on this tablet can't send emails, so hosts aren't notified. Their names are still suggested to visitors. Choose Google Sheets storage to email hosts.</p>
+          <p class="note" data-notify-local hidden>Records kept on this tablet can't send emails, so hosts aren't notified. Their names are still suggested to visitors. With a Raspberry Pi, hosts are emailed too.</p>
         </div>
 
         <div class="step" data-sstep="touches">
@@ -282,10 +293,6 @@
             <button type="button" role="radio" data-value="new">New visitors sign</button>
             <button type="button" role="radio" data-value="every">Sign every visit</button>
           </div>
-          <button type="button" class="agree toggle" data-sign-email-toggle role="switch" aria-checked="false" hidden>
-            <span class="agree-box" aria-hidden="true">✓</span>
-            <span><strong>Offer visitors a copy by email</strong><br><span class="small">Visitors may give an email address under their signature. The signed copy (a PDF) is emailed to them from your Google account.</span></span>
-          </button>
           <h3 class="sub">Sign everyone out at the end of the day</h3>
           <p class="hint small">Visitors who forget to sign out are signed out at this time, and their badges are freed. The visit records say "End of day".</p>
           <div class="seg seg-wrap" role="radiogroup" data-eod-choice>
@@ -305,6 +312,19 @@
             <button type="button" role="radio" data-value="180">6 months</button>
             <button type="button" role="radio" data-value="90">90 days</button>
             <button type="button" role="radio" data-value="30">30 days</button>
+          </div>
+          <div data-export-box>
+            <h3 class="sub">Email the visitor records</h3>
+            <p class="hint small" data-export-hint></p>
+            <div class="seg seg-wrap" role="radiogroup" data-export-every>
+              <button type="button" role="radio" data-value="off">Don't ask</button>
+              <button type="button" role="radio" data-value="daily">Every day</button>
+              <button type="button" role="radio" data-value="weekly">Every week</button>
+              <button type="button" role="radio" data-value="monthly">Every month</button>
+            </div>
+            <label class="field" data-export-to-field hidden><span>Send the records to</span>
+              <input readonly inputmode="none" name="s-export-to" data-kb="email" maxlength="300" autocomplete="off" placeholder="office@example.com">
+              <small>To add more people, separate the addresses with commas. Change them any time in Settings.</small></label>
           </div>
           <div data-summary-box hidden>
             <button type="button" class="agree toggle" data-summary-toggle role="switch" aria-checked="false">
@@ -490,9 +510,6 @@
             <span class="sign-line" aria-hidden="true"></span>
             <button type="button" class="btn-ghost sign-clear" data-sign-clear>Clear</button>
           </div>
-          <label class="field" data-sign-email hidden><span>Email me a copy <em>(optional)</em></span>
-            <input readonly inputmode="none" name="email" data-kb="email" maxlength="120" autocomplete="off" placeholder="you@example.com">
-            <small>We'll email you a copy of what you signed.</small></label>
         </div>
       </div>
 
@@ -766,10 +783,58 @@
             <div class="set-secret" data-connect-link hidden></div>
             <div class="set-qr" data-connect-qr hidden></div>
           </div>
+          <div class="set-card" data-mail-card hidden>
+            <h3>Email</h3>
+            <p class="set-text" data-mail-text></p>
+            <div class="mail-form">
+              <label class="field"><span>Email address it sends from</span>
+                <input readonly inputmode="none" name="mail-address" data-kb="email" maxlength="120" autocomplete="off" spellcheck="false" placeholder="frontdesk@yourbusiness.com"></label>
+              <label class="field"><span>App password</span>
+                <input readonly inputmode="none" type="password" name="mail-password" data-kb="url" maxlength="200" autocomplete="off"></label>
+            </div>
+            <details class="more" data-mail-server>
+              <summary>Mail server (only for email services it doesn't know)</summary>
+              <div class="mail-form">
+                <label class="field"><span>Server</span>
+                  <input readonly inputmode="none" name="mail-host" data-kb="url" maxlength="120" autocomplete="off" spellcheck="false" placeholder="smtp.yourbusiness.com"></label>
+                <label class="field"><span>Port</span>
+                  <input readonly inputmode="none" name="mail-port" data-kb="digits" maxlength="5" autocomplete="off" placeholder="465 or 587"></label>
+              </div>
+            </details>
+            <div class="row-actions">
+              <button type="button" class="btn-primary" data-mail-save>Save</button>
+              <button type="button" class="btn-secondary" data-mail-test>Send a test email</button>
+            </div>
+            <p class="form-error" data-mail-error role="alert"></p>
+          </div>
+          <div class="set-card" data-backup-card hidden>
+            <h3>Backups</h3>
+            <p class="set-text" data-backup-text></p>
+            <button type="button" class="agree toggle" data-backup-usb role="switch" aria-checked="false">
+              <span class="agree-box" aria-hidden="true">✓</span>
+              <span><strong>To a USB stick plugged into the Pi</strong><br><span class="small">FAT32, exFAT or NTFS. The backups go in its "Visitor Sign-In backups" folder.</span></span>
+            </button>
+            <button type="button" class="agree toggle" data-backup-share role="switch" aria-checked="false">
+              <span class="agree-box" aria-hidden="true">✓</span>
+              <span><strong>To a shared folder</strong><br><span class="small">On an office computer or network storage (NAS), on the office network.</span></span>
+            </button>
+            <div class="mail-form" data-backup-share-fields hidden>
+              <label class="field field-wide"><span>Shared folder</span>
+                <input readonly inputmode="none" name="backup-path" data-kb="url" maxlength="300" autocomplete="off" spellcheck="false" placeholder="//192.168.1.30/Backups"></label>
+              <label class="field"><span>User name</span>
+                <input readonly inputmode="none" name="backup-user" data-kb="email" maxlength="100" autocomplete="off" spellcheck="false"></label>
+              <label class="field"><span>Password</span>
+                <input readonly inputmode="none" type="password" name="backup-password" data-kb="url" maxlength="200" autocomplete="off"></label>
+            </div>
+            <div class="row-actions">
+              <button type="button" class="btn-primary" data-backup-save>Save</button>
+              <button type="button" class="btn-secondary" data-backup-now>Back up now</button>
+            </div>
+            <p class="form-error" data-backup-error role="alert"></p>
+          </div>
           <div class="set-card">
             <h3>Diagnostics</h3>
             <dl class="diag" data-diagnostics></dl>
-            <div class="update-box" data-update-box hidden></div>
             <div class="row-actions">
               <button type="button" class="btn-secondary" data-diag-refresh>Refresh</button>
               <button type="button" class="btn-secondary" data-run-checks>Check this tablet</button>
@@ -790,7 +855,8 @@
           <div class="set-card" data-plan-card hidden>
             <h3>License</h3>
             <p class="set-text" data-plan-text></p>
-            <div class="row-actions"><button type="button" class="btn-primary" data-plan-open>License and renewal</button></div>
+            <div class="row-actions"><button type="button" class="btn-primary" data-plan-open>License and renewal</button>
+              <button type="button" class="btn-secondary" data-agreement-open>License agreement</button></div>
           </div>
           <div class="set-card">
             <h3>Backup and reset</h3>
@@ -871,7 +937,6 @@
       <ol class="rules" data-signed-rules></ol>
       <p class="signed-statement" data-signed-statement></p>
       <img class="signed-image" data-signed-image alt="Signature">
-      <div class="signed-link" data-signed-link hidden></div>
       <div class="quick-actions"><button type="button" class="btn-secondary btn-lg" data-signed-close>Close</button></div>
     </div>
   </div>
@@ -903,13 +968,60 @@
     </div>
   </div>
 
+  <!-- The license agreement (licensing on): read it, and accept a new version -->
+  <div class="overlay with-kb" data-overlay="agreement" hidden>
+    <div class="center-card agreement-card">
+      <p class="eyebrow">License agreement</p>
+      <h2 data-ag-title></h2>
+      <p class="hint">Version <span data-ag-version></span><span data-ag-status></span></p>
+      <div class="agreement-text" data-ag-text tabindex="0"></div>
+      <div data-ag-accept>
+        <label class="field"><span>Your name</span>
+          <input readonly inputmode="none" name="ag-name" data-cap="words" maxlength="80" autocomplete="off" placeholder="e.g. Jordan Lee"></label>
+        <p class="form-error" data-ag-error role="alert"></p>
+      </div>
+      <div class="quick-actions">
+        <button type="button" class="btn-secondary btn-lg" data-ag-close>Close</button>
+        <button type="button" class="btn-primary btn-lg" data-ag-agree>I agree on behalf of <span data-ag-company></span></button>
+      </div>
+    </div>
+  </div>
+
   <!-- The poster for the door: visitors scan it and sign in on their phone -->
+  <!-- Records kept locally: every so often, ask staff to email them (Finishing touches → Email the visitor records) -->
+  <div class="overlay" data-overlay="export" hidden>
+    <div class="center-card export-card" role="dialog" aria-labelledby="export-title">
+      <p class="eyebrow">Visitor records</p>
+      <h2 id="export-title" data-export-title>Email the visitor records?</h2>
+      <p class="hint" data-export-text></p>
+      <div data-export-ask>
+        <div class="quick-actions">
+          <button type="button" class="btn-secondary btn-lg" data-export-no>Not right now</button>
+          <button type="button" class="btn-primary btn-lg" data-export-yes>Yes, email it</button>
+        </div>
+        <button type="button" class="link export-later" data-export-later>Ask again in 15 minutes</button>
+      </div>
+      <div data-export-done hidden>
+        <p class="note info" data-export-done-text></p>
+        <div class="quick-actions">
+          <a class="btn-secondary btn-lg" data-export-mailto href="#">Open email again</a>
+          <button type="button" class="btn-primary btn-lg" data-export-close>Done</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="overlay" data-overlay="poster" hidden>
     <div class="center-card poster-card">
       <div class="poster" data-poster>
         <img class="poster-logo" data-org-logo alt="">
         <h2 class="poster-title">Visitor sign-in</h2>
         <p class="poster-org" data-org-name data-no-i18n></p>
+        <div class="poster-wifi" data-poster-wifi hidden>
+          <p class="poster-step" data-poster-wifi-text></p>
+          <div class="poster-qr" data-poster-wifi-qr></div>
+        </div>
+        <p class="poster-step" data-poster-step2 hidden>2. Scan to sign in</p>
         <div class="poster-qr" data-poster-qr></div>
         <p class="poster-how">Open your phone's camera and point it at the code.<br>Iniciar sesión: escanee el código con la cámara.</p>
       </div>

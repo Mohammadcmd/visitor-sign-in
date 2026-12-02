@@ -1,15 +1,11 @@
-// Shared by the license tools: your signing key, the ledger of licenses and
-// payments, and the status files the kiosks read.
+// Shared by the license tools: your signing key, and the ledger of licenses
+// and payments. Kiosks check keys offline, by the paid-until date in the key.
 //
 // Everything lives in the folder you run the tools from (next to
 // license-private.pem), never in the repository:
 //   licenses.json      every license you've issued and every payment recorded (keep it backed up)
-//   license-status/    one small signed file per license; put this folder on your website
-//                      (PAYWALL.statusUrl). Kiosks read their own file to pick up renewals
-//                      and to know if a license was switched off.
 import { createPrivateKey, randomBytes, sign } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 export const args = process.argv.slice(2);
 export const opt = (name, fallback = '') => { const i = args.indexOf(`--${name}`); return i >= 0 && i + 1 < args.length ? args[i + 1] : fallback; };
@@ -45,7 +41,6 @@ export function addYears(ymd, years) {
 export const TABLET_RE = /^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/;
 
 const ledgerFile = () => opt('ledger', 'licenses.json');
-const statusDir = () => opt('out', 'license-status');
 
 export function readLedger() {
   const file = ledgerFile();
@@ -66,17 +61,6 @@ export function findLicense(l, id) {
 /** A license key: who, which tablet, paid until when. */
 export function makeKey(lic) {
   return signed('VSI1', { id: lic.id, customer: lic.customer, plan: 'pro', tablet: lic.tablet || '', expires: lic.until || '', issued: today() });
-}
-
-/** Writes the license's status file (and the website's headers file the first time). */
-export function writeStatus(lic) {
-  const dir = statusDir();
-  mkdirSync(dir, { recursive: true });
-  const headers = join(dir, '_headers');
-  // Cloudflare Pages and Netlify read this: kiosks (on another address) may read the files and the server's time.
-  if (!existsSync(headers)) writeFileSync(headers, '/*\n  Access-Control-Allow-Origin: *\n  Access-Control-Expose-Headers: Date\n  Cache-Control: no-store\n');
-  writeFileSync(join(dir, `${lic.id}.txt`), `${signed('VSS1', { id: lic.id, status: lic.status, key: lic.key, at: new Date().toISOString() })}\n`);
-  return join(dir, `${lic.id}.txt`);
 }
 
 /** Records a payment if --paid was given: --paid check|card|bank|other --amount 149 --ref 1234 --note "…" */

@@ -1,27 +1,30 @@
 // End-to-end test of the kiosk in web/: runs it in Chromium with a fake camera.
 //   node tests/kiosk.e2e.js            (SHOTS=dir to save screenshots)
 // 1. Setup on this tablet, with badges and screening questions, then a normal
-//    sign-in, a declined visitor, a staff override, the admin screen and a sign-out.
-// 2. Setup with Google Sheets (the real apps-script/Code.gs, running on the fakes
-//    in tests/fake-google.js) and no badges, then a second tablet joining by link.
+//    sign-in, a declined visitor, a staff override, the admin screen, a sign-out
+//    and the "email the records?" question.
+// 2. A Raspberry Pi (the real server/, with a local test mail server): a tablet
+//    set up with its records on the Pi, the Pi's email account, alerts and host
+//    emails, a second tablet and an office computer sharing the log, phone
+//    sign-in on the Pi's visitor Wi-Fi, tap-to-sign-out on its reader, backups.
+// 3. Licensing switched on, the Shock Tech preset and the license agreement.
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
 const { chromium, devices } = require('playwright');
-const { loadBackend } = require('./fake-google');
 const { execFileSync } = require('child_process');
 const os = require('os');
 
-// The whole repository is served, like GitHub Pages: the install page at /, the kiosk at /web/.
+// The kiosk's files are served from this computer (a secure context, like the Android app's).
 const WEB = path.join(__dirname, '..');
 const APP_VERSION = JSON.parse(fs.readFileSync(path.join(WEB, 'package.json'), 'utf8')).version;
 const SHOTS = process.env.SHOTS || '';
 const PIN = '482916';
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.json': 'application/json', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
-const EXEC = 'https://script.google.com/macros/s/TEST-deployment_1/exec';
 let checks = 0;
 const ok = (c, m) => { assert.ok(c, m); checks++; };
+const eq = (a, b, m) => { assert.deepStrictEqual(a, b, m); checks++; };
 
 function serve() {
   return new Promise((resolve) => {
@@ -35,27 +38,14 @@ function serve() {
   });
 }
 
-async function open(browser, url, backend, { offline = false, device = null } = {}) {
-  // The offline cache stays out of the way except in the test made for it.
-  const ctx = await browser.newContext({ ...(device || { viewport: { width: 1280, height: 800 } }), permissions: ['camera', 'clipboard-read', 'clipboard-write'], serviceWorkers: offline ? 'allow' : 'block' });
+async function open(browser, url, { device = null } = {}) {
+  const ctx = await browser.newContext({ ...(device || { viewport: { width: 1280, height: 800 } }), permissions: ['camera', 'clipboard-read', 'clipboard-write'] });
   const page = await ctx.newPage();
   page.errors = [];
   page.on('pageerror', (e) => page.errors.push(e.message));
   page.on('console', (m) => { if (m.type() === 'error' && !/favicon|Failed to load resource/.test(m.text())) page.errors.push(m.text()); });
-  await ctx.route('https://api.github.com/**', (route) => route.fulfill({
-    status: 200, contentType: 'application/json',
-    body: JSON.stringify({
-      tag_name: 'v9.9.9', html_url: 'https://github.com/example/visitor-sign-in/releases/tag/v9.9.9',
-      assets: [{ name: 'visitor-sign-in-9.9.9.apk', size: 12e6, browser_download_url: 'https://github.com/example/visitor-sign-in/releases/download/v9.9.9/visitor-sign-in-9.9.9.apk' }],
-    }),
-  }));
-  // Only the backend address is faked: the tablet check's reachability test goes to the real network
-  // (an intercepted reply can't answer a no-cors request).
-  await ctx.route('https://script.google.com/macros/**', async (route) => {
-    if (route.request().method() !== 'POST' || !backend) { await route.continue(); return; }
-    const out = backend.handle(JSON.parse(route.request().postData()));
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(out) });
-  });
+  // Everything is local: nothing may reach the internet.
+  await ctx.route(/^https?:\/\/(?!localhost|127\.)/, (route) => { page.errors.push(`went online: ${route.request().url()}`); return route.abort(); });
   await page.goto(url);
   return page;
 }
@@ -144,7 +134,7 @@ async function signInNewVisitor(page, { first, last, citizen, country, sick = 'N
   await formNext(page);
   if (expected) {
     await page.waitForSelector('[data-expected-note]:not([hidden])');
-    ok(/We're expecting you\. Pat Kim will be told/.test(await text(page, '[data-expected-note]')), 'expected visitor greeted');
+    ok(/Welcome, Ana! We're expecting you\.$/.test(await text(page, '[data-expected-note]')), 'expected visitor greeted (hosts are only emailed with a Raspberry Pi)');
     ok(await page.$eval('input[name="company"]', (e) => e.value) === 'Globex' && await page.$eval('input[name="purpose"]', (e) => e.value) === 'Quarterly review', 'visit details filled in from the expected list');
     await snap(page, 'expected-greeting');
   }
@@ -254,9 +244,9 @@ async function signInNewVisitor(page, { first, last, citizen, country, sick = 'N
     await next(page);
     await page.waitForTimeout(600);
 
-    // Hosts: names only on this tablet (no emails without Google Sheets).
+    // Hosts: names only on this tablet (emails need a Raspberry Pi).
     ok(await page.$eval('[data-sstep="hosts"]', (e) => e.classList.contains('active')), 'hosts step after screening');
-    ok(await page.$eval('[data-notify-toggle]', (e) => e.hidden) && await page.$eval('[data-notify-local]', (e) => !e.hidden), 'host emails need Google Sheets');
+    ok(await page.$eval('[data-notify-toggle]', (e) => e.hidden) && await page.$eval('[data-notify-local]', (e) => !e.hidden), 'host emails need a Raspberry Pi');
     await set(page, 'input[name="s-host-name"]', 'Pat Kim');
     await page.click('[data-add-host]');
     await set(page, 'input[name="s-host-name"]', 'Lee Chen');
@@ -272,7 +262,6 @@ async function signInNewVisitor(page, { first, last, citizen, country, sick = 'N
     await page.click('[data-eod-choice] [data-value="23:59"]');
     await page.click('[data-retention-choice] [data-value="90"]');
     await page.click('[data-sign-choice] [data-value="new"]');
-    ok(await page.$eval('[data-sign-email-toggle]', (e) => e.hidden), 'emailing a copy needs Google Sheets');
     await page.click('[data-lang-toggle="es"]');
     ok(/still shown in English/.test(await text(page, '[data-translations-title]')), 'the tagline needs a translation');
     ok(await page.$eval('[data-tr-list] li[data-state="built"] input', (e) => e.value.length > 0), 'built-in translations filled in');
@@ -454,8 +443,7 @@ async function signInNewVisitor(page, { first, last, citizen, country, sick = 'N
     await page.waitForFunction(() => /App version/.test(document.querySelector('[data-diagnostics]').textContent));
     const diag = await text(page, '[data-diagnostics]');
     ok(diag.includes(APP_VERSION) && /On this tablet/.test(diag) && /Last card read/.test(diag), `diagnostics: ${diag.slice(0, 120)}`);
-    await page.waitForSelector('[data-update-box]:not([hidden])');
-    ok(/Version 9\.9\.9 is available/.test(await text(page, '[data-update-box]')) && await page.$('[data-update-box] svg.qr'), 'a newer release is offered, with a QR code');
+    ok(await page.$eval('[data-mail-card]', (e) => e.hidden) && await page.$eval('[data-backup-card]', (e) => e.hidden), 'email and backups are for a Raspberry Pi');
     await page.click('[data-run-checks]');
     await waitView(page, 'setup');
     await page.waitForSelector('[data-check="camera"][data-state="ok"]', { timeout: 10000 });
@@ -490,280 +478,408 @@ async function signInNewVisitor(page, { first, last, citizen, country, sick = 'N
     await tapBadge(page, '04FFEE0011');
     await page.waitForFunction(() => /Thanks for bringing back badge V2/.test(document.querySelector('[data-toast]').textContent));
     ok(true, 'returned badge thanked at the welcome screen');
+
+    // Every so often, the kiosk asks staff to email the visitor records (kept on this tablet).
+    await page.evaluate(async () => {
+      const { settings, saveLocal } = await import('./js/settings.js');
+      saveLocal({ ...settings(), exportEmail: { every: 'weekly', to: 'office@example.com, owner@example.com' } });
+    });
+    const exportCheck = () => page.evaluate(() => document.dispatchEvent(new Event('kiosk-export-check')));
+    await exportCheck();
+    ok(await page.$eval('[data-overlay="export"]', (e) => e.hidden), 'not straight away: the first question comes a week after it is switched on');
+    const weekAgo = () => page.evaluate(() => localStorage.setItem('kiosk-export-email', JSON.stringify({ answered: Date.now() - 8 * 86400000 })));
+    await weekAgo();
+    await exportCheck();
+    await page.waitForSelector('[data-overlay="export"]:not([hidden])');
+    ok(/office@example\.com, owner@example\.com/.test(await text(page, '[data-export-text]')), 'a week later it asks, naming who it goes to');
+    await snap(page, 'export-ask');
+    await page.click('[data-export-later]');
+    ok(await page.$eval('[data-overlay="export"]', (e) => e.hidden), '"Ask again in 15 minutes" closes it');
+    await exportCheck();
+    ok(await page.$eval('[data-overlay="export"]', (e) => e.hidden), 'and it waits 15 minutes');
+    await page.evaluate(() => { const x = JSON.parse(localStorage.getItem('kiosk-export-email')); x.snoozeUntil = Date.now() - 1000; localStorage.setItem('kiosk-export-email', JSON.stringify(x)); });
+    await exportCheck();
+    await page.waitForSelector('[data-overlay="export"]:not([hidden])');
+    ok(true, 'then asks again');
+    await page.click('[data-export-no]');
+    await exportCheck();
+    ok(await page.$eval('[data-overlay="export"]', (e) => e.hidden), '"Not right now" waits until next week');
+    await weekAgo();
+    await exportCheck();
+    await page.waitForSelector('[data-overlay="export"]:not([hidden])');
+    await page.click('[data-export-yes]');
+    await page.waitForSelector('[data-overlay="pin"]:not([hidden])');
+    ok(/Email the records/.test(await text(page, '[data-pin-title]')), '"Yes" needs the admin PIN first (a visitor could tap it)');
+    const download = page.waitForEvent('download');
+    await enterPin(page, PIN);
+    const file = await download;
+    const recordsCsv = fs.readFileSync(await file.path(), 'utf8');
+    ok(/^visits-\d{4}-\d{2}-\d{2}\.csv$/.test(file.suggestedFilename()) && /Signed in,Signed out,First name/.test(recordsCsv) && /Ana/.test(recordsCsv) && /Boris/.test(recordsCsv), `the visits spreadsheet: ${file.suggestedFilename()}`);
+    await page.waitForSelector('[data-export-done]:not([hidden])');
+    const mailto = await page.$eval('[data-export-mailto]', (a) => a.getAttribute('href'));
+    ok(mailto.startsWith('mailto:office%40example.com,owner%40example.com?subject=Visitor%20records') && /Attach%20visits-/.test(mailto), `the email opens to the recipients, to attach the file: ${mailto.slice(0, 90)}…`);
+    await snap(page, 'export-done');
+    await page.click('[data-export-close]');
+    const after = await page.evaluate(() => JSON.parse(localStorage.getItem('kiosk-export-email')));
+    ok(after.since && Date.now() - after.answered < 60000, 'next time, only the visits since now');
+    await exportCheck();
+    ok(await page.$eval('[data-overlay="export"]', (e) => e.hidden), 'and not again until next week');
     ok(!page.errors.length, `no page errors: ${page.errors.join(' | ')}`);
     await page.context().close();
 
-    // ================================================================ 2. Google Sheets, no badges
-    const backend = loadBackend();
-    const cloud = await open(browser, base, backend);
-    await waitView(cloud, 'setup');
-    await next(cloud); await cloud.waitForTimeout(600);
-    await set(cloud, 'input[name="s-org"]', 'Initech');
-    await next(cloud); await cloud.waitForTimeout(600);
-    await set(cloud, 'input[name="s-admin"]', 'Sam Ortiz');
-    await set(cloud, 'input[name="s-pin"]', PIN);
-    await set(cloud, 'input[name="s-pin2"]', PIN);
-    await next(cloud); await cloud.waitForTimeout(600);
-    await cloud.click('[data-setup-skip]'); await cloud.waitForTimeout(600);
-    // Numbered visitor passes, no reader: the kiosk says which one to take.
-    await cloud.click('[data-badges-choice] .option[data-value="passes"]');
-    ok(await cloud.$eval('[data-pass-panel]', (e) => !e.hidden), 'numbered passes ask how many');
-    await set(cloud, 'input[name="s-passes"]', '500');
-    await next(cloud); await cloud.waitForTimeout(600);
-    ok(/from 1 to 200/.test(await text(cloud, '[data-setup-error]')), 'a sensible number of passes');
-    await set(cloud, 'input[name="s-passes"]', '3');
-    await snap(cloud, 'setup-passes');
-    await next(cloud); await cloud.waitForTimeout(600);
-    await cloud.click('[data-storage-choice] .option[data-value="cloud"]');
-    await snap(cloud, 'cloud-storage');
-    await next(cloud); await cloud.waitForTimeout(600);
-    ok(await cloud.$eval('[data-sstep="connect"]', (e) => e.classList.contains('active')), 'connect step shown');
-    await next(cloud);
-    ok(/Connect to your Google Sheet first/.test(await text(cloud, '[data-setup-error]')), 'connect is required');
-    await set(cloud, 'input[name="s-url"]', 'https://docs.google.com/spreadsheets/d/abc/edit');
-    await cloud.click('[data-connect]');
-    ok(/spreadsheet itself/.test(await text(cloud, '[data-setup-error]')), 'sheet link explained');
-    await set(cloud, 'input[name="s-url"]', EXEC);
-    await cloud.click('[data-connect]');
-    await cloud.waitForSelector('[data-connect-status].ok');
-    await snap(cloud, 'cloud-connected');
-    await next(cloud); await cloud.waitForTimeout(600);
-    await cloud.click('[data-screening-choice] .option[data-value="yes"]');
-    await cloud.click('[data-template="induction"]');
-    await set(cloud, 'input[name="s-alerts"]', 'security@initech.example');
-    await next(cloud); await cloud.waitForTimeout(600);
-    ok(await cloud.$eval('[data-notify-toggle]', (e) => !e.hidden && e.getAttribute('aria-checked') === 'true'), 'host emails on with Google Sheets');
-    await set(cloud, 'input[name="s-host-name"]', 'Bill Lumbergh');
-    await set(cloud, 'input[name="s-host-email"]', 'bill@initech.example');
-    await cloud.click('[data-add-host]');
-    await snap(cloud, 'cloud-hosts');
-    await next(cloud); await cloud.waitForTimeout(600);
-    await cloud.click('[data-photos-choice] [data-value="off"]');
-    await cloud.click('[data-sign-choice] [data-value="new"]');
-    await cloud.click('[data-sign-email-toggle]');
-    ok(await cloud.$eval('[data-sign-email-toggle]', (e) => e.getAttribute('aria-checked') === 'true'), 'offer an emailed copy');
-    await cloud.$eval('[data-sign-choice]', (e) => e.scrollIntoView({ block: 'center' }));
-    await snap(cloud, 'setup-signature');
-    ok(await cloud.$eval('[data-summary-box]', (e) => e.hidden), 'summary option waits for an end-of-day time');
-    await cloud.click('[data-eod-choice] [data-value="23:59"]');
-    await cloud.click('[data-summary-toggle]');
-    ok(await cloud.$eval('input[name="s-summary-to"]', (e) => e.value) === 'security@initech.example', 'summary goes to the alert addresses');
-    await snap(cloud, 'cloud-summary');
-    await next(cloud);
-    await cloud.waitForFunction(() => document.querySelector('[data-setup-count]').textContent === 'Setup complete');
-    ok(backend.props.KIOSK_KEY && backend.props.ADMIN_PIN_HASH, 'sheet claimed and PIN set');
-    await next(cloud);
-    await waitView(cloud, 'welcome');
-    ok(await cloud.$eval('[data-org-name]', (e) => e.textContent) === 'Initech', 'cloud settings applied after reload');
-    ok(await cloud.$eval('[data-leave-open]', (e) => !e.hidden), 'Leaving button without badges');
+    // ================================================================ 2. a Raspberry Pi: tablets share one log
+    // The real Pi program (server/), with a local test mail server. 127.0.0.1 plays the
+    // office network, and 127.0.1.1 the Pi's visitor Wi-Fi (10.42.0.1 on a real Pi).
+    const { openBox } = await import('../server/box.mjs');
+    const { serveLocal } = await import('../server/local.mjs');
+    const { backupNow } = await import('../server/backup.mjs');
+    const { fakeSmtp, readMail } = await import('./fake-smtp.mjs');
+    const smtp = await fakeSmtp({ mode: 'tls', user: 'frontdesk@initech.example' });
+    const VISITOR_IP = '127.0.1.1';
+    const boxDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vsi-e2e-box-'));
+    const backupDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vsi-e2e-backups-'));
+    const pi = openBox({ dataDir: boxDir, name: 'Lobby Pi', hotspot: { address: VISITOR_IP }, mail: { tlsOptions: { rejectUnauthorized: false } } });
+    const lan = await serveLocal({ box: pi, webDir: path.join(__dirname, '../web'), port: 0, host: '0.0.0.0', address: '127.0.0.1', visitorAddress: VISITOR_IP });
+    pi.setLocal(lan.base);
+    const piLinks = pi.links(lan.base);
+    ok(piLinks.setup.startsWith(`${lan.base}web/?api=`), `the Pi's setup link, on the office network: ${piLinks.setup}`);
+    const records = () => JSON.parse(fs.readFileSync(path.join(boxDir, 'records.json'), 'utf8'));
+    const mails = (to) => smtp.mails.filter((m) => m.to.includes(to)).map((m) => readMail(m.data));
+    const until = async (fn, ms = 10000) => { const end = Date.now() + ms; while (!(await fn())) { if (Date.now() > end) return false; await new Promise((r) => setTimeout(r, 100)); } return true; };
 
-    // Sign in without a badge; the induction question flags them.
-    await cloud.click('[data-screen="welcome"]');
-    await waitView(cloud, 'choice');
-    await cloud.click('[data-action="new"]');
-    await waitView(cloud, 'form');
-    await formNext(cloud);
-    await set(cloud, 'input[name="first"]', 'Milton');
-    await set(cloud, 'input[name="last"]', 'Waddams');
-    await formNext(cloud);
-    await set(cloud, 'input[name="company"]', 'Initech');
-    await type(cloud, 'input[name="visiting"]', 'Bi');
-    await cloud.click('[data-host-suggest] .chip');
-    await set(cloud, 'input[name="purpose"]', 'Meeting');
-    await formNext(cloud);
-    await cloud.click('[data-screen="form"] .step.active .option[data-value="No"]');
-    await formNext(cloud);
-    ok(await step(cloud) === 'rules', 'no photo step with photos off');
-    await sign(cloud);
-    ok(await cloud.$eval('[data-sign-email]', (e) => !e.hidden), 'the visitor can ask for a copy');
-    await set(cloud, 'input[name="email"]', 'milton@initech');
-    await formNext(cloud);
-    ok(/check the email address/.test(await text(cloud, '[data-form-error]')), 'a mistyped email is caught');
-    await set(cloud, 'input[name="email"]', 'milton@initech.example');
-    await formNext(cloud);
-    await waitView(cloud, 'done');
-    ok(await text(cloud, '[data-done-pass]') === 'Please take visitor pass V1.' && await text(cloud, '[data-done-badge]') === 'Pass V1', 'the visitor is told which pass to take');
-    ok(/give your pass back/.test(await text(cloud, '[data-done-leave]')), 'and to give it back');
-    ok(backend.sheets.Badges.objects().map((b) => `${b.Badge}:${b.Status}`).join(' ') === 'V1:in use V2:available V3:available', 'the setup made passes V1 to V3, and V1 is out');
-    await snap(cloud, 'cloud-done');
-    const visits = backend.sheets.Visits.rows;
-    ok(visits.length === 2 && /Needs induction/.test(visits[1].join('|')), 'flagged visit in the sheet');
-    ok(backend.mail.some((m) => m.to === 'security@initech.example' && /Visitor alert: Milton/.test(m.subject)), 'alert email sent');
-    ok(backend.mail.some((m) => m.to === 'bill@initech.example' && /Your visitor has arrived: Milton Waddams/.test(m.subject)), 'host emailed');
-    ok(/let Bill Lumbergh know/.test(await text(cloud, '[data-done-host]')), 'visitor told their host knows');
-    const copyMail = backend.mail.find((m) => m.to === 'milton@initech.example');
-    ok(copyMail && /Your signed visitor rules for Initech/.test(copyMail.subject) && copyMail.attachments.length === 1, 'the signed copy is emailed to the visitor');
-    const milton = backend.sheets.Visitors.objects().find((r) => r['First Name'] === 'Milton');
-    ok(milton['Signed copy'] && milton.Email === 'milton@initech.example' && backend.sheets.Visits.objects().at(-1)['Signed copy'] === milton['Signed copy'], 'the sheet links the signed copy on the visitor and the visit');
-    await cloud.click('[data-screen="done"] [data-go="welcome"]');
-    await waitView(cloud, 'welcome');
+    // The first tablet (the Android app): records on the Pi.
+    const tab = await open(browser, base);
+    await waitView(tab, 'setup');
+    await next(tab); await tab.waitForTimeout(600);
+    await set(tab, 'input[name="s-org"]', 'Initech');
+    await next(tab); await tab.waitForTimeout(600);
+    await set(tab, 'input[name="s-admin"]', 'Sam Ortiz');
+    await set(tab, 'input[name="s-pin"]', PIN);
+    await set(tab, 'input[name="s-pin2"]', PIN);
+    await next(tab); await tab.waitForTimeout(600);
+    await tab.click('[data-setup-skip]'); await tab.waitForTimeout(600);
+    // Numbered visitor passes, no reader on the tablet: the kiosk says which one to take.
+    await tab.click('[data-badges-choice] .option[data-value="passes"]');
+    ok(await tab.$eval('[data-pass-panel]', (e) => !e.hidden), 'numbered passes ask how many');
+    await set(tab, 'input[name="s-passes"]', '500');
+    await next(tab); await tab.waitForTimeout(600);
+    ok(/from 1 to 200/.test(await text(tab, '[data-setup-error]')), 'a sensible number of passes');
+    await set(tab, 'input[name="s-passes"]', '3');
+    await snap(tab, 'setup-passes');
+    await next(tab); await tab.waitForTimeout(600);
+    ok(/On a Raspberry Pi/.test(await text(tab, '[data-storage-choice] .option[data-value="pi"]')), 'records on this tablet, or on a Raspberry Pi');
+    await tab.click('[data-storage-choice] .option[data-value="pi"]');
+    await snap(tab, 'pi-storage');
+    await next(tab); await tab.waitForTimeout(600);
+    ok(/Connect to your Raspberry Pi/.test(await text(tab, '[data-sstep="connect"] h2')), 'the connect step');
+    await next(tab);
+    ok(/Connect to your Raspberry Pi first/.test(await text(tab, '[data-setup-error]')), 'connecting is required');
+    await set(tab, 'input[name="s-url"]', 'https://example.com/visitors');
+    await tab.click('[data-connect]');
+    ok(/isn't a Raspberry Pi setup link/.test(await text(tab, '[data-setup-error]')), 'another link is explained');
+    await set(tab, 'input[name="s-url"]', piLinks.setup.replace(/key=[^&]+/, 'key=k-WRONGWRONGWRONGWRONGWRONGWRONG'));
+    await tab.click('[data-connect]');
+    await tab.waitForSelector('[data-connect-status].err');
+    ok(/doesn't match this Raspberry Pi/.test(await text(tab, '[data-connect-status]')), 'a wrong key is refused');
+    await set(tab, 'input[name="s-url"]', piLinks.setup);
+    await tab.click('[data-connect]');
+    await tab.waitForSelector('[data-connect-status].ok');
+    ok(/Connected to "Lobby Pi"/.test(await text(tab, '[data-connect-status]')), 'connected with the setup link');
+    await snap(tab, 'pi-connected');
+    await next(tab); await tab.waitForTimeout(600);
+    await tab.click('[data-screening-choice] .option[data-value="yes"]');
+    await tab.click('[data-template="induction"]');
+    ok(await tab.$eval('[data-alert-field]', (e) => !e.hidden), 'staff alerts by email, from the Pi');
+    await set(tab, 'input[name="s-alerts"]', 'security@initech.example');
+    await next(tab); await tab.waitForTimeout(600);
+    ok(await tab.$eval('[data-notify-toggle]', (e) => !e.hidden && e.getAttribute('aria-checked') === 'true'), 'host emails on, from the Pi');
+    await set(tab, 'input[name="s-host-name"]', 'Bill Lumbergh');
+    await set(tab, 'input[name="s-host-email"]', 'bill@initech.example');
+    await tab.click('[data-add-host]');
+    await snap(tab, 'pi-hosts');
+    await next(tab); await tab.waitForTimeout(600);
+    await tab.click('[data-photos-choice] [data-value="off"]');
+    await tab.click('[data-sign-choice] [data-value="new"]');
+    ok(await tab.$eval('[data-summary-box]', (e) => e.hidden), 'the summary option waits for an end-of-day time');
+    await tab.click('[data-eod-choice] [data-value="23:59"]');
+    await tab.click('[data-summary-toggle]');
+    ok(await tab.$eval('input[name="s-summary-to"]', (e) => e.value) === 'security@initech.example', 'the summary goes to the alert addresses');
+    ok(/The Raspberry Pi emails the visits/.test(await text(tab, '[data-export-hint]')), 'the Pi emails the records by itself');
+    await tab.click('[data-export-every] [data-value="daily"]');
+    await set(tab, 'input[name="s-export-to"]', 'office@initech.example');
+    await snap(tab, 'pi-touches');
+    await next(tab);
+    await tab.waitForFunction(() => document.querySelector('[data-setup-count]').textContent === 'Setup complete');
+    const ready = await text(tab, '[data-sstep="ready"]');
+    ok(/Raspberry Pi: "Lobby Pi"/.test(ready) && /Every day, to office@initech\.example/.test(ready), 'the summary says where the records are, and where they are emailed');
+    await snap(tab, 'pi-ready');
+    await next(tab);
+    await waitView(tab, 'welcome');
+    ok(await tab.$eval('[data-org-name]', (e) => e.textContent) === 'Initech', 'the settings from the Pi');
+    ok(await tab.$eval('[data-leave-open]', (e) => !e.hidden), '"Leaving?" without badges');
+    const piSettings = JSON.parse(fs.readFileSync(path.join(boxDir, 'settings.json'), 'utf8'));
+    ok(piSettings.org.name === 'Initech' && piSettings.exportEmail.every === 'daily', 'the settings are kept on the Pi');
+    ok(fs.readFileSync(path.join(boxDir, 'wifi-name'), 'utf8') === 'Initech Sign-In\n', 'the visitor Wi-Fi takes the business name');
 
-    // Second tablet: the private link connects it to the same sheet and settings.
-    const key = backend.props.KIOSK_KEY;
-    const second = await open(browser, `${base}?api=${encodeURIComponent(EXEC)}&key=${encodeURIComponent(key)}`, backend);
+    // Admin → Settings → Email: the account the Pi sends from.
+    await holdLogo(tab);
+    await tab.waitForSelector('[data-overlay="pin"]:not([hidden])');
+    await enterPin(tab, PIN);
+    await waitView(tab, 'admin');
+    await tab.click('[data-admin-tab="settings"]');
+    await tab.waitForSelector('[data-mail-card]:not([hidden])');
+    await tab.waitForFunction(() => /email account/.test(document.querySelector('[data-mail-text]').textContent));
+    ok(await tab.$eval('[data-mail-test]', (e) => e.disabled), 'nothing to test before an account is set');
+    await set(tab, 'input[name="mail-address"]', 'frontdesk@initech.example');
+    await set(tab, 'input[name="mail-password"]', 'abcd efgh ijkl mnop');
+    await tab.click('[data-mail-save]');
+    await tab.waitForFunction(() => /isn't one it knows/.test(document.querySelector('[data-mail-error]').textContent));
+    ok(await tab.$eval('[data-mail-server]', (e) => e.open), 'an email service it doesn\'t know: the mail server is asked for');
+    await set(tab, 'input[name="mail-host"]', '127.0.0.1');
+    await set(tab, 'input[name="mail-port"]', String(smtp.port));
+    await tab.click('[data-mail-save]');
+    await tab.waitForFunction(() => /Sending from frontdesk@initech\.example/.test(document.querySelector('[data-mail-text]').textContent));
+    ok(await tab.$eval('input[name="mail-password"]', (e) => e.value === '' && /Saved/.test(e.placeholder)), 'the password is kept on the Pi, never shown again');
+    ok(fs.readFileSync(path.join(boxDir, 'mail-password'), 'utf8') === 'abcdefghijklmnop', 'on the Pi only');
+    await tab.$eval('[data-mail-card]', (e) => e.scrollIntoView({ block: 'center' }));
+    await snap(tab, 'pi-email');
+    await tab.click('[data-mail-test]');
+    await tab.waitForFunction(() => /Test email sent/.test(document.querySelector('[data-toast]').textContent), null, { timeout: 15000 });
+    ok(mails('frontdesk@initech.example').some((m) => m.subject === 'Visitor Sign-In test email'), '"Send a test email" arrives');
+    await tab.click('[data-admin-exit]');
+    await waitView(tab, 'welcome');
+
+    // A visitor signs in on the tablet; the induction question flags them.
+    await tab.click('[data-screen="welcome"]');
+    await waitView(tab, 'choice');
+    await tab.click('[data-action="new"]');
+    await waitView(tab, 'form');
+    await formNext(tab);
+    await set(tab, 'input[name="first"]', 'Milton');
+    await set(tab, 'input[name="last"]', 'Waddams');
+    await formNext(tab);
+    await set(tab, 'input[name="company"]', 'Initech');
+    await type(tab, 'input[name="visiting"]', 'Bi');
+    await tab.click('[data-host-suggest] .chip');
+    await set(tab, 'input[name="purpose"]', 'Meeting');
+    await formNext(tab);
+    await tab.click('[data-screen="form"] .step.active .option[data-value="No"]');
+    await formNext(tab);
+    ok(await step(tab) === 'rules', 'no photo step with photos off');
+    await sign(tab);
+    await formNext(tab);
+    await waitView(tab, 'done');
+    ok(await text(tab, '[data-done-pass]') === 'Please take visitor pass V1.' && await text(tab, '[data-done-badge]') === 'Pass V1', 'the visitor is told which pass to take');
+    ok(/let Bill Lumbergh know/.test(await text(tab, '[data-done-host]')), 'and that their host knows');
+    await snap(tab, 'pi-done');
+    const milton = records().visits.find((v) => v.first === 'Milton');
+    ok(milton && /Needs induction/.test(milton.screening) && milton.badge === 'V1' && milton.signature, 'the visit, the flag and the signature are on the Pi');
+    ok(await until(() => mails('security@initech.example').some((m) => m.subject === 'Visitor flagged: Milton Waddams')), 'staff get an alert email from the Pi');
+    ok(await until(() => mails('bill@initech.example').some((m) => m.subject === 'Your visitor has arrived: Milton Waddams from Initech')), 'the host is emailed');
+    await tab.click('[data-screen="done"] [data-go="welcome"]');
+    await waitView(tab, 'welcome');
+
+    // Connect another tablet or an office computer: the link and QR code from Admin → Settings.
+    await holdLogo(tab);
+    await tab.waitForSelector('[data-overlay="pin"]:not([hidden])');
+    await enterPin(tab, PIN);
+    await waitView(tab, 'admin');
+    await tab.click('[data-admin-tab="settings"]');
+    await tab.waitForSelector('[data-connect-another]');
+    ok(/kept on your Raspberry Pi \("Lobby Pi"\)/.test(await text(tab, '[data-storage-info]')), 'Settings says the records are on the Pi');
+    await tab.click('[data-connect-another]');
+    await tab.click('[data-connect-another]');
+    await tab.waitForSelector('[data-connect-qr]:not([hidden]) svg.qr');
+    const another = await text(tab, '[data-connect-link] code');
+    ok(another === piLinks.setup, `the link points to the Pi on the office network: ${another}`);
+    await tab.click('[data-admin-exit]');
+    await waitView(tab, 'welcome');
+
+    // A second tablet joins from setup, with that link, and uses the same settings and log.
+    const second = await open(browser, base);
+    await waitView(second, 'setup');
+    await next(second); await second.waitForTimeout(600);
+    ok(/with a Raspberry Pi/.test(await text(second, '.setup-import:has([data-setup-join])')), 'a tablet can join a Pi from the first step');
+    await second.click('[data-setup-join]');
+    await second.waitForTimeout(700);
+    await set(second, 'input[name="s-url"]', another);
+    await second.click('[data-connect]');
+    await second.waitForSelector('[data-connect-status].ok');
+    ok(/already set up/.test(await text(second, '[data-connect-status]')), 'it is already set up');
+    await snap(second, 'pi-join');
+    await next(second);
     await waitView(second, 'welcome');
-    ok(await second.$eval('[data-org-name]', (e) => e.textContent) === 'Initech', 'second tablet uses the sheet settings');
+    ok(await second.$eval('[data-org-name]', (e) => e.textContent) === 'Initech', 'the second tablet uses the same settings');
     await second.click('[data-leave-open]');
     await waitView(second, 'leave');
     await set(second, 'input[name="lfirst"]', 'Milton');
     await set(second, 'input[name="llast"]', 'Waddams');
     await second.click('[data-leave-go]');
     await second.waitForSelector('[data-leave-match]');
-    await snap(second, 'leave');
     await second.click('[data-leave-match]');
     await second.waitForSelector('[data-overlay="signout"]:not([hidden])');
-    ok(/Goodbye, Milton/.test(await text(second, '[data-signout-title]')), 'signed out on screen');
-    ok(/give visitor pass V1 back/.test(await text(second, '[data-signout-text]')), 'and asked for the pass back');
-    const [head, row] = backend.sheets.Visits.rows;
-    ok(row[head.indexOf('Signed out')] && row[head.indexOf('Signed out by')] === 'Signed out at kiosk', 'sign-out written to the sheet');
-    // Third tablet: joins from the wizard with the kiosk key.
-    const third = await open(browser, base, backend);
-    await waitView(third, 'setup');
-    await next(third); await third.waitForTimeout(600);
-    await third.click('[data-setup-join]');
-    await third.waitForTimeout(700);
-    await set(third, 'input[name="s-url"]', EXEC);
-    await third.click('[data-connect]');
-    await third.waitForSelector('[data-key-field]:not([hidden])');
-    ok(/already connected to another tablet/.test(await text(third, '[data-connect-status]')), 'claimed sheet asks for the key');
-    await set(third, 'input[name="s-key"]', key);
-    await third.click('[data-connect]');
-    await third.waitForSelector('[data-connect-status].ok');
-    await snap(third, 'join');
-    await next(third);
-    await waitView(third, 'welcome');
-    ok(await third.$eval('[data-org-name]', (e) => e.textContent) === 'Initech', 'joined tablet uses the sheet settings');
-    ok(!backend.mail.some((m) => /^Visitor summary/.test(m.subject)), 'no summary for the day before setup');
-    const daily = await third.evaluate(async () => (await import('./js/api.js')).call('endOfDay', { before: new Date().toISOString() }));
-    const sent = backend.mail.find((m) => /^Visitor summary/.test(m.subject));
-    ok(daily.summary === true && sent && sent.to === 'security@initech.example' && /Milton Waddams/.test(sent.body), `daily summary: ${JSON.stringify(daily)}`);
-    ok(!cloud.errors.length && !second.errors.length && !third.errors.length, `no page errors: ${[...cloud.errors, ...second.errors, ...third.errors].join(' | ')}`);
+    ok(/Goodbye, Milton/.test(await text(second, '[data-signout-title]')) && /give visitor pass V1 back/.test(await text(second, '[data-signout-text]')), 'signed out on the other tablet, and asked for the pass back');
+    ok(await until(() => records().visits.find((v) => v.first === 'Milton').signedOut), 'one log: the sign-out is on the Pi');
 
-    // A sheet still on an older script (version 4) can't keep signatures: visitors tick the box until it's updated.
-    const oldScript = { handle: (req) => { const out = backend.handle(req); return req.action === 'ping' ? { ...out, version: 4 } : out; } };
-    const stale = await open(browser, `${base}?api=${encodeURIComponent(EXEC)}&key=${encodeURIComponent(key)}`, oldScript);
-    await waitView(stale, 'welcome');
-    await stale.waitForTimeout(800);
-    await stale.click('[data-screen="welcome"]');
-    await waitView(stale, 'choice');
-    await stale.click('[data-action="new"]');
-    await waitView(stale, 'form');
-    await formNext(stale);
-    await set(stale, 'input[name="first"]', 'Samir');
-    await set(stale, 'input[name="last"]', 'Nagheenanajar');
-    await formNext(stale);
-    await set(stale, 'input[name="company"]', 'Initech');
-    await set(stale, 'input[name="visiting"]', 'Bill Lumbergh');
-    await set(stale, 'input[name="purpose"]', 'Meeting');
-    await formNext(stale);
-    await stale.click('[data-screen="form"] .step.active .option[data-value="No"]');
-    await formNext(stale);
-    ok(await step(stale) === 'rules' && await stale.$eval('[data-agree]', (e) => !e.hidden) && await stale.$eval('[data-sign-box]', (e) => e.hidden), 'an outdated script gets the tick box, not a signature that would be lost');
-    ok(!stale.errors.length, `no page errors: ${stale.errors.join(' | ')}`);
-    await stale.context().close();
+    // An office computer opens the same link: the admin screen, typed on its own keyboard.
+    const office = await open(browser, another);
+    await waitView(office, 'welcome');
+    ok(await office.$eval('[data-org-name]', (e) => e.textContent) === 'Initech', 'the office computer shows the same kiosk');
+    await holdLogo(office);
+    await office.waitForSelector('[data-overlay="pin"]:not([hidden])');
+    await enterPin(office, PIN);
+    await waitView(office, 'admin');
+    await office.click('[data-admin-tab="history"]');
+    await office.waitForSelector('[data-history-list] .admin-row');
+    ok(/Milton/.test(await text(office, '[data-history-list]')), 'the history from the Pi');
+    await office.click('[data-admin-tab="settings"]');
+    await office.waitForSelector('[data-mail-card]:not([hidden])');
+    await office.waitForFunction(() => document.querySelector('input[name="mail-address"]').value.includes('@'));
+    await office.click('input[name="mail-address"]');
+    await office.keyboard.press('End');
+    await office.keyboard.type('x');
+    ok(await office.$eval('input[name="mail-address"]', (e) => !e.readOnly && e.value === 'frontdesk@initech.examplex'), "a computer's own keyboard types in the admin screen");
+    ok(await office.$eval('[data-keyboard]', (e) => e.hidden || getComputedStyle(e).display === 'none'), 'without the on-screen keyboard');
+    ok(!office.errors.length, `no page errors on the office computer: ${office.errors.join(' | ')}`);
+    await office.context().close();
 
-    // ================================================================ phone sign-in: a QR code by the door
-    await holdLogo(cloud);
-    await cloud.waitForSelector('[data-overlay="pin"]:not([hidden])');
-    await enterPin(cloud, PIN);
-    await waitView(cloud, 'admin');
-    await cloud.click('[data-admin-tab="settings"]');
-    await cloud.waitForSelector('[data-phone-card]:not([hidden]) [data-phone-on]');
-    ok(/sign in on their own phone/.test(await text(cloud, '[data-phone-text]')), 'the admin can put up a QR code instead of a tablet');
-    await cloud.click('[data-phone-on]');
-    await cloud.waitForSelector('[data-phone-qr]:not([hidden]) svg.qr');
-    const phoneUrl = await text(cloud, '[data-phone-qr] code');
-    ok(/\/web\/\?visit=ph[A-Z0-9]{30}&api=https%3A%2F%2Fscript\.google\.com/.test(phoneUrl) && backend.props.PHONE_KEY, `a phone link: ${phoneUrl}`);
-    await cloud.$eval('[data-phone-card]', (e) => e.scrollIntoView({ block: 'center' }));
-    await snap(cloud, 'phone-admin');
-    await cloud.click('[data-phone-poster]');
-    await cloud.waitForSelector('[data-overlay="poster"]:not([hidden]) [data-poster-qr] svg.qr');
-    ok(/Visitor sign-in/.test(await text(cloud, '[data-poster]')) && /Initech/.test(await text(cloud, '[data-poster]')), 'a poster with the company and the code');
-    await snap(cloud, 'phone-poster');
-    await cloud.click('[data-poster-close]');
-    await cloud.click('[data-admin-exit]');
-    await waitView(cloud, 'welcome');
+    // Phone sign-in on the Pi's own visitor Wi-Fi.
+    await holdLogo(tab);
+    await tab.waitForSelector('[data-overlay="pin"]:not([hidden])');
+    await enterPin(tab, PIN);
+    await waitView(tab, 'admin');
+    await tab.click('[data-admin-tab="settings"]');
+    await tab.waitForSelector('[data-phone-card]:not([hidden]) [data-phone-on]');
+    ok(/sign in on their own phone/.test(await text(tab, '[data-phone-text]')), 'the admin can put up a QR code by the door');
+    await tab.click('[data-phone-on]');
+    await tab.waitForSelector('[data-phone-qr]:not([hidden]) svg.qr');
+    const phoneUrl = await text(tab, '[data-phone-qr] code');
+    ok(phoneUrl.startsWith(`http://${VISITOR_IP}/web/?visit=ph`) && phoneUrl.includes(encodeURIComponent(`http://${VISITOR_IP}/box/`)), `the QR code points phones to the Pi on its visitor Wi-Fi: ${phoneUrl}`);
+    ok(/the Raspberry Pi's own Wi-Fi, "Initech Sign-In"/.test(await text(tab, '[data-phone-text]')), "the admin is told visitors join the Pi's Wi-Fi");
+    ok(await tab.$('input[name="wifi-password"]') === null && /open network/.test(await text(tab, '.phone-wifi')), 'an open network: no password');
+    await set(tab, 'input[name="wifi-name"]', 'Initech Visitors');
+    await tab.click('[data-wifi-save]');
+    await tab.waitForFunction(() => /The visitor Wi-Fi is now "Initech Visitors"/.test(document.querySelector('[data-toast]').textContent));
+    ok(fs.readFileSync(path.join(boxDir, 'wifi-name'), 'utf8') === 'Initech Visitors\n', 'renamed on the Pi (install-pi.sh applies it)');
+    await tab.waitForTimeout(4500); // the toast fades before the poster's picture
+    await tab.click('[data-phone-poster]');
+    await tab.waitForSelector('[data-overlay="poster"]:not([hidden]) [data-poster-wifi]:not([hidden]) svg.qr');
+    ok(await text(tab, '[data-poster-wifi-text]') === '1. Join the Wi-Fi "Initech Visitors"', 'the poster: join the visitor Wi-Fi first');
+    await snap(tab, 'pi-poster');
+    await tab.click('[data-poster-close]');
+    await tab.click('[data-admin-exit]');
+    await waitView(tab, 'welcome');
 
-    // A visitor scans it: the visitor screens on their own phone.
-    const iphone = await open(browser, phoneUrl, backend, { device: devices['iPhone 13'] });
-    await waitView(iphone, 'welcome');
-    ok(await iphone.$eval('[data-org-name]', (e) => e.textContent) === 'Initech', 'the phone shows the company');
-    ok(await iphone.$eval('[data-leave-open]', (e) => e.hidden) && await iphone.$eval('[data-foot-badge]', (e) => e.hidden), 'no badge or sign-out prompt before signing in');
-    ok(await iphone.evaluate(() => innerWidth === screen.width && document.documentElement.scrollWidth <= innerWidth + 1), 'laid out at the phone\'s own width, nothing wider');
-    await snap(iphone, 'phone-welcome');
-    await iphone.tap('[data-screen="welcome"] .welcome-title');
-    await waitView(iphone, 'form');
-    ok(true, 'a new phone goes straight to the questions');
-    await formNext(iphone);
-    await iphone.tap('input[name="first"]');
-    ok(await iphone.$eval('input[name="first"]', (e) => !e.readOnly && !e.hasAttribute('inputmode')), "the phone's own keyboard is used");
-    ok(await iphone.$eval('[data-keyboard]', (e) => getComputedStyle(e).display === 'none'), 'not the on-screen one');
-    await iphone.fill('input[name="first"]', 'Peter');
-    await iphone.fill('input[name="last"]', 'Gibbons');
-    await snap(iphone, 'phone-name');
-    await formNext(iphone);
+    // A phone joins the visitor Wi-Fi: the sign-in page opens by itself (the captive portal).
+    const phoneCtx = await browser.newContext({ ...devices['iPhone 13'] });
+    // On a real Pi, port 80 on the visitor Wi-Fi goes to the program; here it's on a test port.
+    await phoneCtx.route(new RegExp(`^http://${VISITOR_IP.replace(/\./g, "\\.")}/`), async (route) => {
+      const u = new URL(route.request().url());
+      u.port = String(lan.port);
+      const res = await route.fetch({ url: u.href, maxRedirects: 0 });
+      await route.fulfill({ response: res });
+    });
+    const phone = await phoneCtx.newPage();
+    phone.errors = [];
+    phone.on('pageerror', (e) => phone.errors.push(e.message));
+    // The phone checks for internet (Android: generate_204), gets the sign-in page instead, and opens it.
+    const captive = await new Promise((resolve, reject) => {
+      http.get({ host: VISITOR_IP, port: lan.port, path: '/generate_204', headers: { Host: 'connectivitycheck.gstatic.com' } }, (res) => { res.resume(); resolve(res); }).on('error', reject);
+    });
+    ok(captive.statusCode === 302 && captive.headers.location === phoneUrl, `the visitor Wi-Fi answers a phone's internet check with the sign-in page: ${captive.headers.location}`);
+    await phone.goto(captive.headers.location);
+    await waitView(phone, 'welcome');
+    ok(await phone.$eval('[data-org-name]', (e) => e.textContent) === 'Initech', 'the phone shows the company');
+    await snap(phone, 'phone-welcome');
+    await phone.tap('[data-screen="welcome"] .welcome-title');
+    await waitView(phone, 'form');
+    await formNext(phone);
+    await phone.tap('input[name="first"]');
+    ok(await phone.$eval('input[name="first"]', (e) => !e.readOnly), "the phone's own keyboard is used");
+    await phone.fill('input[name="first"]', 'Peter');
+    await phone.fill('input[name="last"]', 'Gibbons');
+    await formNext(phone);
     for (const [name, value] of [['company', 'Initech'], ['visiting', 'Bill Lumbergh'], ['purpose', 'TPS reports']]) {
-      await iphone.tap(`input[name="${name}"]`);
-      await iphone.fill(`input[name="${name}"]`, value);
+      await phone.tap(`input[name="${name}"]`);
+      await phone.fill(`input[name="${name}"]`, value);
     }
-    ok(!(await iphone.$$('[data-host-suggest] .chip')).length, "staff names aren't suggested on a visitor's phone");
-    await formNext(iphone);
-    await iphone.tap('[data-screen="form"] .step.active .option[data-value="Yes"]');
-    await formNext(iphone);
-    ok(await step(iphone) === 'rules', 'the rules, to sign');
-    await sign(iphone);
-    await snap(iphone, 'phone-signature');
-    await formNext(iphone);
-    await waitView(iphone, 'done');
-    ok(/You're all set, Peter/.test(await text(iphone, '[data-done-title]')) && /let Bill Lumbergh know/.test(await text(iphone, '[data-done-host]')), 'signed in, and the host is told');
-    ok(await text(iphone, '[data-done-pass]') === 'Please take visitor pass V1.', 'the phone says which pass to take');
-    ok(/open this page again and tap "Leaving\?"/.test(await text(iphone, '[data-done-leave]')), 'the visitor is told how to sign out');
-    await snap(iphone, 'phone-done');
-    const peter = backend.sheets.Visitors.objects().find((r) => r['First Name'] === 'Peter');
-    const peterVisit = backend.sheets.Visits.objects().find((v) => v['First Name'] === 'Peter');
-    ok(peter && peter['Phone key'] && peter['Signed copy'] && peterVisit['How they signed in'] === 'phone' && !peterVisit['Signed out'], 'the sheet has the visitor, the signed copy and a phone visit');
-    ok(backend.mail.some((m) => m.to === 'bill@initech.example' && /Peter Gibbons/.test(m.subject)), 'the host is emailed');
+    ok(!(await phone.$$('[data-host-suggest] .chip')).length, "staff names aren't suggested on a visitor's phone");
+    await formNext(phone);
+    await phone.tap('[data-screen="form"] .step.active .option[data-value="Yes"]');
+    await formNext(phone);
+    ok(await step(phone) === 'rules', 'the rules, to sign');
+    await sign(phone);
+    await formNext(phone);
+    await waitView(phone, 'done');
+    ok(/You're all set, Peter/.test(await text(phone, '[data-done-title]')) && /let Bill Lumbergh know/.test(await text(phone, '[data-done-host]')), 'signed in on the phone, and the host is told');
+    const peterPass = /Please take visitor pass (V\d)\./.exec(await text(phone, '[data-done-pass]'))?.[1];
+    ok(peterPass, 'the phone says which pass to take');
+    await snap(phone, 'phone-done');
+    ok(await until(() => mails('bill@initech.example').some((m) => /Peter Gibbons/.test(m.subject))), 'the host is emailed');
+    ok(records().visits.some((v) => v.first === 'Peter' && v.method === 'phone' && !v.signedOut), 'the phone visit is on the Pi');
+    ok(!phone.errors.length, `no page errors on the phone: ${phone.errors.join(' | ')}`);
+    await phoneCtx.close();
 
-    // Leaving: the same phone signs them out.
-    await iphone.tap('[data-screen="done"] [data-go="welcome"]');
-    await waitView(iphone, 'welcome');
-    ok(await iphone.$eval('[data-leave-open]', (e) => !e.hidden), '"Leaving?" is there while they are inside');
-    await iphone.tap('[data-leave-open]');
-    await iphone.waitForSelector('[data-overlay="signout"]:not([hidden])');
-    ok(/Goodbye, Peter/.test(await text(iphone, '[data-signout-title]')) && await iphone.$eval('[data-undo]', (e) => e.hidden), 'signed out on the phone');
-    ok(/give visitor pass V1 back/.test(await text(iphone, '[data-signout-text]')), 'and asked for the pass back');
-    ok(backend.sheets.Visits.objects().find((v) => v['Visit ID'] === peterVisit['Visit ID'])['Signed out by'] === 'Signed out on their phone', 'the sheet says so');
-    await iphone.tap('[data-overlay="signout"]');
-    ok(await iphone.$eval('[data-leave-open]', (e) => e.hidden), '"Leaving?" goes away');
+    // Tap-to-sign-out: Peter's pass gets an NFC tag in Admin → Badges, tapped on the Pi's reader.
+    await holdLogo(tab);
+    await tab.waitForSelector('[data-overlay="pin"]:not([hidden])');
+    await enterPin(tab, PIN);
+    await waitView(tab, 'admin');
+    await tab.click('[data-admin-tab="badges"]');
+    await tab.waitForSelector(`[data-badge-list] [data-link="${peterPass}"]`);
+    await tab.click(`[data-badge-list] [data-link="${peterPass}"]`);
+    ok(/Raspberry Pi's/.test(await text(tab, '[data-admin-banner]')), "the Pi's reader can link it too");
+    await tab.waitForTimeout(1500);
+    eq((await pi.tap('04:AA:BB:CC:DD')).result, 'linking', 'while linking, a tap on the Pi signs nobody out');
+    await tab.waitForFunction((b) => new RegExp(`Linked the tag to badge ${b}`).test(document.querySelector('[data-admin-banner]').textContent), peterPass, { timeout: 8000 });
+    ok(true, 'the tag tapped on the Pi is linked to the pass');
+    await tab.waitForTimeout(1500); // the admin screen tells the Pi it's done linking
+    await tab.click('[data-admin-exit]');
+    await waitView(tab, 'welcome');
+    const tapped = await pi.tap('04AABBCCDD');
+    ok(tapped.result === 'signed_out' && tapped.first === 'Peter' && tapped.badge === peterPass, `tapping the pass on the Pi signs Peter out: ${JSON.stringify(tapped)}`);
+    ok(records().visits.find((v) => v.first === 'Peter').signedOutBy === 'Pass tapped on the Raspberry Pi', 'the record says how');
 
-    // Next time, the phone remembers them.
-    await iphone.tap('[data-screen="welcome"] .welcome-title');
-    await waitView(iphone, 'choice');
-    ok(/Sign in as Peter Gibbons/.test(await text(iphone, '[data-action="returning"]')) && /Someone else/.test(await text(iphone, '[data-action="new"]')), 'a returning visitor on the same phone');
-    await snap(iphone, 'phone-returning');
-    await iphone.tap('[data-action="returning"]');
-    await waitView(iphone, 'done');
-    ok(/Welcome back, Peter/.test(await text(iphone, '[data-done-title]')), 'signed in again with one tap');
-    ok(backend.sheets.Visits.objects().filter((v) => v['First Name'] === 'Peter' && !v['Signed out']).length === 1, 'one open visit');
-    ok(!iphone.errors.length, `no page errors on the phone: ${iphone.errors.join(' | ')}`);
-    await iphone.context().close();
-
-    // The phone link can't look anyone up.
-    const peek = backend.handle({ phone: backend.props.PHONE_KEY, action: 'findVisitor', args: { first: 'Peter', last: 'Gibbons' } });
-    ok(peek.error === 'not_allowed', 'the phone link only signs in and out');
-
-    // ================================================================ offline start-up
-    const off = await open(browser, `${base}?demo`, null, { offline: true });
-    await waitView(off, 'welcome');
-    await off.evaluate(() => navigator.serviceWorker.ready);
-    await off.reload();
-    await waitView(off, 'welcome');
-    ok(await off.evaluate(() => !!navigator.serviceWorker.controller), 'offline cache in control');
-    await off.context().setOffline(true);
-    await off.reload();
-    await waitView(off, 'welcome');
-    ok(await off.$eval('[data-org-name]', (e) => e.textContent) === 'Northwind Labs', 'the kiosk opens with no network');
-    await off.context().close();
+    // Admin → Settings → Backups: a shared folder, and "Back up now".
+    await holdLogo(tab);
+    await tab.waitForSelector('[data-overlay="pin"]:not([hidden])');
+    await enterPin(tab, PIN);
+    await waitView(tab, 'admin');
+    await tab.click('[data-admin-tab="settings"]');
+    await tab.waitForSelector('[data-backup-card]:not([hidden])');
+    await tab.waitForFunction(() => /every night/.test(document.querySelector('[data-backup-text]').textContent));
+    await tab.click('[data-backup-share]');
+    ok(await tab.$eval('[data-backup-share-fields]', (e) => !e.hidden), 'the shared folder asks where');
+    await set(tab, 'input[name="backup-path"]', 'C:\\Backups');
+    await tab.click('[data-backup-save]');
+    await tab.waitForFunction(() => /\/\/192\.168\.1\.30\/Backups/.test(document.querySelector('[data-backup-error]').textContent));
+    ok(true, 'a folder on this computer is explained');
+    await set(tab, 'input[name="backup-path"]', '//192.168.1.30/Backups');
+    await set(tab, 'input[name="backup-user"]', 'office');
+    await set(tab, 'input[name="backup-password"]', 'share-pass');
+    await tab.click('[data-backup-now]');
+    ok(await until(() => fs.existsSync(path.join(boxDir, 'backup-now'))), '"Back up now" asks the Pi');
+    const saved = JSON.parse(fs.readFileSync(path.join(boxDir, 'backup.json'), 'utf8'));
+    ok(saved.share.on && saved.share.path === '//192.168.1.30/Backups' && !JSON.stringify(saved).includes('share-pass'), 'the choice is saved on the Pi, the password kept apart');
+    // The Pi's backup helper (root, install-pi.sh) does it; here, into a folder.
+    backupNow(boxDir, { to: backupDir });
+    await tab.waitForFunction(() => /Backed up/.test(document.querySelector('[data-toast]').textContent), null, { timeout: 15000 });
+    ok(/Last backup/.test(await text(tab, '[data-backup-text]')), 'the last backup shows in Settings');
+    const tarList = execFileSync('tar', ['-tzf', path.join(backupDir, fs.readdirSync(backupDir).find((f) => f.endsWith('.tar.gz')))], { encoding: 'utf8' });
+    ok(/\.\/records\.json/.test(tarList) && !/mail-password|backup-share-password/.test(tarList), 'the whole records folder, without the passwords');
+    await tab.$eval('[data-backup-card]', (e) => e.scrollIntoView({ block: 'center' }));
+    await snap(tab, 'pi-backups');
+    const piDiag = await text(tab, '[data-diagnostics]');
+    ok(/Raspberry Pi: "Lobby Pi"/.test(piDiag) && /up to date/.test(piDiag), `diagnostics name the Pi: ${piDiag.slice(0, 160)}`);
+    await tab.click('[data-admin-exit]');
+    await waitView(tab, 'welcome');
+    ok(!tab.errors.length && !second.errors.length, `no page errors: ${[...tab.errors, ...second.errors].join(' | ')}`);
+    await second.context().close();
+    await tab.context().close();
+    lan.server.close();
+    await smtp.close();
+    fs.rmSync(boxDir, { recursive: true, force: true });
+    fs.rmSync(backupDir, { recursive: true, force: true });
 
     // ================================================================ licensing switched on: a kiosk sold per tablet
     const keyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vsi-e2e-key-'));
@@ -771,17 +887,10 @@ async function signInNewVisitor(page, { first, last, citizen, country, sick = 'N
     const publicKey = JSON.parse(/publicKey: (\{.*\}),/.exec(tool('keygen.mjs', []))[1]);
     const paid = await open(browser, `${base}?demo`);
     await waitView(paid, 'welcome');
-    // The seller's website with the license status files (tools/license writes them into license-status/).
-    await paid.context().route('https://licenses.example.com/**', (route) => {
-      const file = path.join(keyDir, 'license-status', path.basename(new URL(route.request().url()).pathname));
-      const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Date', Date: new Date().toUTCString() };
-      return fs.existsSync(file) ? route.fulfill({ status: 200, contentType: 'text/plain', headers, body: fs.readFileSync(file, 'utf8') }) : route.fulfill({ status: 404, headers, body: '' });
-    });
     const tabletCode = await paid.evaluate(async () => (await import('./js/plans.js')).tabletCode());
     ok(/^[0-9A-Z]{4}-[0-9A-Z]{4}$/.test(tabletCode), `this tablet's code: ${tabletCode}`);
     const elsewhere = tool('issue.mjs', ['--customer', 'Northwind Labs', '--tablet', 'ZZZZ-ZZZZ']).trim();
     const licenseKey = tool('issue.mjs', ['--customer', 'Northwind Labs', '--tablet', tabletCode, '--paid', 'check', '--amount', '499', '--ref', '1001']).trim();
-    const licenseId = JSON.parse(fs.readFileSync(path.join(keyDir, 'licenses.json'), 'utf8')).licenses.at(-1).id;
     const recheck = () => paid.evaluate(() => document.dispatchEvent(new Event('kiosk-license-changed')));
 
     // Someone is inside with badge V1 when the trial runs out.
@@ -795,7 +904,7 @@ async function signInNewVisitor(page, { first, last, citizen, country, sick = 'N
       const plans = await import('./js/plans.js');
       const { settings, useSettings } = await import('./js/settings.js');
       Object.assign(plans.PAYWALL, {
-        enabled: true, publicKey: pub, buyUrl: 'https://buy.example.com/visitor-sign-in', statusUrl: 'https://licenses.example.com/',
+        enabled: true, publicKey: pub, buyUrl: 'https://buy.example.com/visitor-sign-in',
         seller: 'Shock Tech', supportEmail: 'sales@shocktech.example', price: '$499 per kiosk, then $149 a year',
       });
       useSettings({ ...settings(), trialStarted: new Date(Date.now() - 45 * 86400000).toISOString() });
@@ -848,6 +957,28 @@ async function signInNewVisitor(page, { first, last, citizen, country, sick = 'N
     ok(/License added: Northwind Labs, paid until \d{4}-/.test(await text(paid, '[data-toast]')), 'the key is added');
     await paid.waitForFunction(() => /Licensed to Northwind Labs, paid until/.test(document.querySelector('[data-plan-text]').textContent));
     ok(true, 'the License card shows it');
+    // The license agreement: not accepted on this kiosk yet, so the admin reads and accepts it.
+    ok(/hasn't been accepted on this kiosk yet/.test(await text(paid, '[data-plan-text]')), 'the License card says the agreement is not accepted yet');
+    await paid.click('[data-agreement-open]');
+    await paid.waitForSelector('[data-overlay="agreement"]:not([hidden])');
+    const agText = await text(paid, '[data-ag-text]');
+    ok(/Shock Tech/.test(agText) && /Northwind Labs/.test(agText) && /14-day grace/.test(agText) && /sales@shocktech\.example/.test(agText), "the agreement names the seller and the business, with the kiosk's real grace period");
+    ok(!/\{\w+\}/.test(agText), 'no blanks left in braces');
+    ok(/state where Shock Tech is based/.test(agText), 'with no governing law set, it says where the seller is based');
+    await snap(paid, 'agreement-admin');
+    await paid.click('[data-ag-agree]');
+    ok(/Type your name/.test(await text(paid, '[data-ag-error]')), 'accepting needs a name');
+    await set(paid, 'input[name="ag-name"]', 'Jordan Lee');
+    await paid.click('[data-ag-agree]');
+    await paid.waitForSelector('[data-overlay="agreement"][hidden]', { state: 'attached' });
+    await paid.waitForFunction(() => /accepted by Jordan Lee/.test(document.querySelector('[data-plan-text]').textContent));
+    ok(true, 'the License card shows who accepted it');
+    ok(await paid.evaluate(async () => (await import('./js/settings.js')).settings().agreement.by) === 'Jordan Lee', 'and it is kept with the settings');
+    await paid.click('[data-agreement-open]');
+    await paid.waitForSelector('[data-overlay="agreement"]:not([hidden])');
+    ok(await paid.$eval('[data-ag-agree]', (e) => e.hidden) && /accepted by Jordan Lee/.test(await text(paid, '[data-ag-status]')), 'opened again, it is just to read');
+    await paid.click('[data-ag-close]');
+    await paid.waitForSelector('[data-overlay="agreement"][hidden]', { state: 'attached' });
     await paid.click('[data-admin-exit]');
     await waitView(paid, 'welcome');
     ok(await paid.$eval('[data-paused]', (e) => e.hidden), 'the kiosk is back on');
@@ -857,37 +988,9 @@ async function signInNewVisitor(page, { first, last, citizen, country, sick = 'N
     await paid.click('[data-screen="choice"] [data-go="welcome"]');
     await waitView(paid, 'welcome');
 
-    // A bounced check: switched off from the seller's side, then back on.
-    tool('switch.mjs', ['off', '--id', licenseId, '--note', 'check 1001 bounced']);
-    await recheck();
-    await paid.waitForSelector('[data-paused]:not([hidden])');
-    ok(/Switched off by the seller/.test(await text(paid, '[data-paused-staff]')), 'switching the license off pauses the kiosk');
-    tool('switch.mjs', ['on', '--id', licenseId]);
-    await recheck();
-    await paid.waitForSelector('[data-paused][hidden]', { state: 'attached' });
-    ok(true, 'and switching it on again restarts it');
     fs.rmSync(keyDir, { recursive: true, force: true });
     ok(!paid.errors.length, `no page errors: ${paid.errors.join(' | ')}`);
     await paid.context().close();
-
-    // ================================================================ the install page
-    const home = await open(browser, site);
-    await home.waitForSelector('[data-for="desktop"]:not([hidden]) [data-page-qr] svg.qr');
-    ok(await home.$eval('[data-page-url]', (e) => e.textContent) === site, 'a computer sees a QR code of the page for the tablet');
-    await snap(home, 'install-desktop');
-    await home.goto(`${site}?demo`);
-    await waitView(home, 'welcome');
-    ok(new URL(home.url()).pathname === '/web/', 'a demo link goes straight to the kiosk');
-    ok(!home.errors.length, `no page errors: ${home.errors.join(' | ')}`);
-    await home.context().close();
-    const droid = await browser.newContext({ viewport: { width: 1280, height: 800 }, userAgent: 'Mozilla/5.0 (Linux; Android 14; SM-X200) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36' });
-    await droid.route('https://api.github.com/**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ tag_name: 'v9.9.9', assets: [{ name: 'visitor-sign-in-9.9.9.apk', size: 12e6, browser_download_url: 'https://example.com/visitor-sign-in-9.9.9.apk' }] }) }));
-    const dpage = await droid.newPage();
-    await dpage.goto(site);
-    await dpage.waitForFunction(() => /Version 9\.9\.9, 12 MB/.test(document.querySelector('[data-apk-note]').textContent));
-    ok(await dpage.$eval('[data-for="android"] [data-apk]', (a) => a.href) === 'https://example.com/visitor-sign-in-9.9.9.apk', 'an Android tablet gets the latest app to download');
-    await snap(dpage, 'install-android');
-    await droid.close();
 
     // ================================================================ 3. the Shock Tech preset
     const preset = await open(browser, base);
@@ -897,6 +1000,28 @@ async function signInNewVisitor(page, { first, last, citizen, country, sick = 'N
     await preset.waitForFunction(() => document.querySelector('input[name="s-org"]').value === 'Shock Tech');
     ok(await preset.$eval('[data-preview-logo]', (e) => e.src.startsWith('data:image/png')), 'preset logo loaded');
     await snap(preset, 'preset');
+    // With licensing on, setup asks the business to accept the license agreement after its name.
+    await preset.evaluate(async () => {
+      const plans = await import('./js/plans.js');
+      Object.assign(plans.PAYWALL, { enabled: true, seller: 'Shock Tech', supportEmail: 'sales@shocktech.example', law: 'Michigan' });
+      document.dispatchEvent(new Event('kiosk-license-changed'));
+    });
+    await preset.waitForTimeout(400);
+    await next(preset); await preset.waitForTimeout(600);
+    await preset.waitForSelector('[data-sstep="agreement"].active');
+    const setupAg = await text(preset, '[data-agreement-text]');
+    ok(/Shock Tech/.test(setupAg) && /laws of Michigan/.test(setupAg), 'setup shows the agreement with the seller and the governing law');
+    ok(/Shock Tech/.test(await text(preset, '[data-sstep="agreement"] .hint')), 'for the business being set up');
+    await next(preset); await preset.waitForTimeout(300);
+    ok(/Type your name/.test(await text(preset, '[data-setup-error]')), 'it needs a name');
+    await set(preset, 'input[name="s-agree-name"]', 'Jordan Lee');
+    await next(preset); await preset.waitForTimeout(300);
+    ok(/Tick "I agree"/.test(await text(preset, '[data-setup-error]')), 'and "I agree"');
+    await preset.click('[data-agree-toggle]');
+    await snap(preset, 'setup-agreement');
+    await next(preset); await preset.waitForTimeout(600);
+    await preset.waitForSelector('[data-sstep="admin"].active');
+    ok(true, 'then on to the admin login');
     ok(!preset.errors.length, `no page errors: ${preset.errors.join(' | ')}`);
     console.log(`kiosk e2e passed (${checks} checks)`);
   } finally {

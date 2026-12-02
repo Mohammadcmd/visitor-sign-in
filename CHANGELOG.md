@@ -1,43 +1,66 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 — everything local: Android tablets and a Raspberry Pi
 
-**Numbered visitor passes (no reader)**
-- A third choice in setup next to NFC/RFID badges and no badges: numbered passes (V1, V2, …). At the end of signing in, the kiosk or the visitor's phone says which pass to take: the lowest-numbered free one, or the same one when signing in again.
-- Signing out frees the pass and asks for it back. With every pass out, the visitor is still signed in and asked to get one at the front desk.
-- Admin → Badges: **Add a pass** (no reader needed). Apps Script version 7.
+Visitor Sign-In now runs only on things the business owns: Android tablets, and a screenless Raspberry Pi in the office. There's no website, account or token. Licenses are checked offline.
 
-**Phone sign-in: a QR code instead of a tablet (Google Sheets)**
-- A printable poster with a QR code: visitors sign in on their own phone, with the same questions, rules, signature, photo, Spanish and declines, plus host emails and staff alerts.
-- The phone remembers its visitor: "Leaving?" signs them out, and "Sign in as …" brings them back next time.
-- Phones get their own key that can only sign visitors in and out and record declines. They can't look anyone up, see staff names or face data, or use any admin action. There's a limit of 60 phone sign-ins in 10 minutes, and changing the QR code makes old posters stop working.
-- Apps Script version 6. Copy the new script and deploy a new version (Diagnostics says so).
-- Fix: a flagged new visitor sent staff the same alert email twice. Now it's once.
+**A Raspberry Pi in the office** ([server/README.md](server/README.md))
+- **One log for every tablet.**
+  - Setup → Records → **On a Raspberry Pi**: scan the Pi's setup link, or paste it.
+  - More tablets join with **Connect another tablet**, or from the first setup step.
+  - Tablets keep working through network drops and send what's waiting when the Pi is back.
+- **The admin screen on any office computer,** in a browser, typed with the computer's own keyboard.
+- **Email from the Pi**, from the business's own account (an app password, kept only on the Pi, never shown or backed up). Admin → Settings → Email has **Send a test email**. It sends:
+  - host emails when a visitor arrives (the visitor is told their host knows)
+  - staff alerts for declines and flags, with the photo
+  - the daily summary at the end of day
+  - the visits since the last time as a spreadsheet, every day, week or month, to the people chosen in setup
 
-**Selling the kiosk per tablet**
-- Licenses are per tablet. Each tablet has a code, and a key names one tablet and the date it's paid until.
-- Reminders start 30 days before the paid-until date, and a 14-day grace period follows it. Then new sign-ins pause: visitors are asked to see the front desk.
-- While paused, signing out, badge returns, the roll call, the admin screen and exports keep working. Nothing is deleted.
-- The seller can renew a kiosk, or switch it off early (a bounced check), through signed status files on their website. The kiosk picks up renewals by itself.
-- Setting the tablet's clock back doesn't stretch a license once the kiosk has heard the real date.
-- Seller tools: `license:issue`, `license:renew`, `license:off` / `license:on`, `license:list` (what's due) and `license:payments` (a CSV with checks included). The ledger stays on the seller's computer.
-- This replaces the earlier Free/Pro plans: a license includes every feature.
+  Emails wait and retry when the network or mail server is down.
+- **Its own visitor Wi-Fi.** An open network named after the business, with no internet. Joining phones are sent to the sign-in page by themselves, like hotel Wi-Fi. A firewall keeps it apart from the office network and the admin screen. The name can be changed in Admin → Settings → Phone sign-in, and the poster's first QR code joins it.
+- **Tap-to-sign-out.** A USB NFC/RFID reader on the Pi signs a visitor out when they tap their pass. Link each pass's tag once in Admin → Badges, on the Pi's reader or the tablet's. Works on 32-bit and 64-bit Raspberry Pi OS Lite.
+- **Nightly backups** of the whole records folder, without the passwords:
+  - to a USB stick, a shared folder on an office computer or network storage, or both
+  - the last 30 kept
+  - the last backup and any problem shown in Admin → Settings → Backups
+  - `restore-pi.sh` puts one back
+- **The installer** (`install-pi.sh`) sets up everything to start at power-up on Raspberry Pi OS Lite:
+  - Node.js from nodejs.org for the Pi's processor
+  - the service, the visitor Wi-Fi, its firewall and addresses
+  - the reader and the backups
 
-- The kiosk's actions are now one shared engine (`web/js/engine.js`), used by the on-tablet kiosk and by the new cloud service. No change in behavior.
-- The start of the cloud service (`cloud/`): Cloudflare Workers with one Durable Object per company, photos in R2, the same actions as the Google Sheets script. Tested in Cloudflare's local runtime. Not used by the kiosk yet.
-- Cloud accounts: sign up and sign in with a six-digit code sent by email (no passwords), companies with owners, admins and front-desk staff.
-- Tablets locked to a company: a tablet registers a key it can't export, checks in by signing a one-time challenge, and gets a device token; retiring a tablet stops it at once. In production, companies can only be made by signing up.
-- The plan: sell the APK directly, per kiosk, with a yearly fee; no Google Play. The cloud service is parked for later ([docs/ROADMAP.md](docs/ROADMAP.md)).
+  For a Pi 3, 4, 5 or Zero 2 W (with a USB Ethernet adapter). It shows the setup link as a QR code when it finishes.
+- `--set-pin` resets a forgotten admin PIN on the Pi.
+
+**Tablets without a Pi**
+- Every so often (as chosen in setup), the kiosk asks staff whether to email the visits as a spreadsheet. The email goes to the people chosen in setup, from the email app signed in on the tablet, after the admin PIN.
+- Staff can answer **Yes, email it**, **Not right now**, or **Ask again in 15 minutes**.
+
+**The Android app**
+- Signed with the seller's permanent key, so later versions install as updates.
+- Can reach a Raspberry Pi on the office network.
+
+**Fixes**
+- An expected visitor was told "Pat will be told you're here" even when nothing would tell Pat. Now it's only said when the Pi will email them.
+- A Pi one version behind no longer switches off signatures.
+- Typing on a visitor's phone or an office computer is no longer taken for a badge reader.
+
+**Removed**
+- Google Sheets and its Apps Script backend: tablets share records through a Raspberry Pi instead, which also sends the emails.
+- The website and its hosting service, the parked cloud service, and the website relay for the Pi.
+- Licenses no longer read status files from a website, so there's no switching a license off from afar. To renew, send the new key (or its QR code: `license:renew -- --qr renewal.svg`).
+- The install page, the update check, the browser kiosk for iPads, and the GitHub Pages workflow.
+- The Windows and Mac start files: screenless sign-in is on a Raspberry Pi.
+- The visitor's emailed signed copy, which needed Google.
+- Old leftovers: the earlier demo APK, demo videos and their tools.
 
 ## 1.1.0 — signatures
 
 **Visitors**
-- Visitors can sign the visitor rules with a finger instead of ticking a box: new visitors once, or every visit. A tap isn't accepted as a signature, and **Clear** starts over. Set up in Finishing touches → Signature (Pro when the paywall is on).
-- With Google Sheets, visitors can have the signed copy emailed to them as a PDF.
+- Visitors can sign the visitor rules with a finger instead of ticking a box: new visitors once, or every visit. A tap isn't accepted as a signature, and **Clear** starts over. Set up in Finishing touches → Signature.
 
 **Staff**
-- Admin → History: **Signed copy** shows the rules as the visitor saw them, in their language, with their signature and the time. With Google Sheets, a QR code opens the PDF in Drive. The visits CSV has a Signed copy column.
-- Google Sheets backend (`apps-script/Code.gs`, version 5): a PDF of each signed copy and the signature image in the visitor's Drive folder, and new Email, Signature and Signed copy columns. Copy the new script and deploy a new version (Admin → Settings → Diagnostics says so). Version 4 scripts keep working, without signatures.
+- Admin → History: **Signed copy** shows the rules as the visitor saw them, in their language, with their signature and the time. The visits CSV has a Signed copy column.
 - Retention deletes signed copies along with the visits and visitors they belong to.
 
 **Fixes**
@@ -48,30 +71,40 @@
 The kiosk that began as Shock Tech's own visitor sign-in, made configurable for any business.
 
 **Setting up**
-- A setup wizard on first start: company name, tagline and brand color; admin name and PIN; logo (PNG, transparency checked); NFC/RFID visitor badges or none; records on the tablet or in Google Sheets (guided connection); screening questions; hosts; photos, quick entry, visit reasons and rules; end-of-day sign-out, a daily summary email, record retention and languages.
+- A setup wizard on first start covers:
+  - company name, tagline and brand color
+  - admin name and PIN
+  - logo (PNG, transparency checked)
+  - NFC/RFID visitor badges, or none
+  - where records are kept
+  - screening questions and hosts
+  - photos, quick entry, visit reasons, rules, end of day, retention and languages
 - Every part can be changed later in Admin → Settings. Settings export and import, and a ready-made Shock Tech preset (`docs/presets/shock-tech.json`).
 
 **Visitors**
 - New and returning visitors, face-recognition quick entry (opt-in), badge tap or on-screen sign-in and sign-out.
-- Screening questions that politely decline (with a photo and a staff alert) or let a visitor in and flag them; staff override on the spot or from the admin screen.
-- Host names suggested as visitors type, and (Google Sheets) an email to the host on arrival.
+- Screening questions that politely decline (with a photo and a staff alert) or let a visitor in and flag them. Staff can override on the spot or from the admin screen.
+- Host names suggested as visitors type.
 - Expected visitors are greeted and their details filled in.
 - Spanish for every visitor screen, with translations for the business's own text.
 
 **Staff**
-- Admin screen: Inside now with an emergency roll call, Expected, Needs attention, History with CSV export, Badges (including badges not returned), Settings with Diagnostics.
-- Google Sheets backend (`apps-script/Code.gs`, version 4): tabs for visitors, visits, badges, expected visitors, face data and settings; photos in Drive; alert, host and daily summary emails.
+- Admin screen with:
+  - Inside now, with an emergency roll call
+  - Expected
+  - Needs attention
+  - History, with CSV export
+  - Badges, including badges not returned
+  - Settings, with Diagnostics
 - Records are deleted automatically after the period chosen in setup.
 
 **Getting started**
-- An install page at the kiosk's address: the Android app download on Android tablets, the browser kiosk with Add to Home Screen steps on iPads, and a QR code on computers.
-- Setup starts by checking the tablet (camera, face recognition, badge reader, internet, clock, storage, screen, software), with fixes in plain words; Diagnostics can run it again.
-- QR codes for connecting another tablet and for updates; Diagnostics says when a new release is out.
+- Setup starts by checking the tablet (camera, face recognition, badge reader, network, clock, storage, screen, software), with fixes in plain words. Diagnostics can run it again.
 
 **Selling it**
-- A plan and license system, switched off by default: Free and Pro, a Pro trial, signed license keys checked offline, PRO tags and an upgrade screen, and tools to make keys (`docs/PAYWALL.md`).
+- A license system, switched off by default, with signed license keys checked offline and tools to make them (`docs/PAYWALL.md`).
 
 **Running it**
-- Android app (kiosk mode, starts on boot), or any browser over HTTPS, with offline start-up.
-- Fast on modest tablets: the kiosk is ready in about a second (400 KB to start; face recognition loads only when it's used, once the tablet is idle), published builds start from the saved copy, and taps respond within a frame or two. Records on the tablet are kept in memory, and the Google script reads each tab once per request (a badge sign-in went from 12 sheet reads to 4).
-- GitHub Actions: tests on every push, an APK on every change, a GitHub Release with the APK for every `v*` tag, and GitHub Pages hosting for the browser kiosk.
+- Android app: kiosk mode, starts on boot, offline start-up.
+- Fast on modest tablets: the kiosk is ready in about a second, and face recognition loads only when it's used.
+- GitHub Actions: tests on every push, an APK on every change, and a GitHub Release with the APK for every `v*` tag.

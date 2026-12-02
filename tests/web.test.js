@@ -12,18 +12,14 @@ const ok = (c, m) => { assert.ok(c, m); checks++; };
 // One version everywhere.
 const version = JSON.parse(read('package.json')).version;
 ok(new RegExp(`APP_VERSION = '${version}'`).test(read('web/config.js')), `web/config.js APP_VERSION should be ${version}`);
-ok(new RegExp(`VERSION = '${version}'`).test(read('web/sw.js')), `web/sw.js VERSION should be ${version}`);
 ok(/^## \[?\d+\.\d+\.\d+/m.test(read('CHANGELOG.md')) && read('CHANGELOG.md').includes(version), `CHANGELOG.md mentions ${version}`);
 
-// Published builds stamp BUILD in sw.js (see the Pages and Release workflows); the line must stay as they expect.
-ok(/^const BUILD = 'dev';$/m.test(read('web/sw.js')), "web/sw.js keeps the line const BUILD = 'dev'; for the workflows to stamp");
-for (const wf of ['.github/workflows/pages.yml', '.github/workflows/release.yml']) ok(read(wf).includes("s/^const BUILD = 'dev';/"), `${wf} stamps the build into sw.js`);
-
-// Every file the offline cache lists exists, and every script the app loads is listed.
-const sw = read('web/sw.js');
-const files = JSON.parse(sw.slice(sw.indexOf('const FILES = [') + 'const FILES = '.length, sw.indexOf('];', sw.indexOf('const FILES = [')) + 1).replace(/'/g, '"').replace(/,\s*\]/, ']'));
-for (const f of files) if (f !== './') ok(fs.existsSync(path.join(root, 'web', f)), `web/${f} (listed in sw.js) exists`);
-for (const f of fs.readdirSync(path.join(root, 'web/js'))) ok(files.includes(`js/${f}`), `web/js/${f} is listed in sw.js for offline start-up`);
+// Every module the kiosk imports exists (a missing one stops the whole kiosk from starting).
+for (const f of fs.readdirSync(path.join(root, 'web/js')).filter((x) => x.endsWith('.js'))) {
+  for (const [, dep] of read(`web/js/${f}`).matchAll(/^import [^'"]*['"](\.{1,2}\/[^'"]+)['"]/gm)) {
+    ok(fs.existsSync(path.join(root, 'web/js', dep)), `web/js/${f} imports ${dep}, which exists`);
+  }
+}
 
 // Translations keep their {placeholders}, and none are empty.
 const i18n = read('web/js/i18n.js');
@@ -36,11 +32,43 @@ for (const [, , en, , es] of pairs) {
   ok(vars(en) === vars(es), `"${en}" keeps its placeholders in Spanish`);
 }
 
-// The backend copy the setup wizard hands out matches the script.
-const { render } = { render: (code) => `export const BACKEND_CODE = ${JSON.stringify(code)};` };
-ok(read('web/js/backend-code.js').includes(render(read('apps-script/Code.gs'))), 'web/js/backend-code.js matches apps-script/Code.gs (run node scripts/sync-backend.mjs)');
-const backendVersion = (src, re) => Number((src.match(re) || [])[1]);
-ok(backendVersion(read('web/js/api.js'), /BACKEND_VERSION = (\d+)/) === backendVersion(read('apps-script/Code.gs'), /var BACKEND_VERSION = (\d+)/),
-  'the kiosk expects the Apps Script version the repo ships (BACKEND_VERSION in api.js and Code.gs)');
+// Every script parses (a typo in one stops the whole kiosk from starting).
+{
+  const { execFileSync } = require('child_process');
+  const scripts = [...fs.readdirSync(path.join(root, 'web/js')).filter((f) => f.endsWith('.js')).map((f) => `web/js/${f}`), 'web/config.js',
+    ...fs.readdirSync(path.join(root, 'server')).filter((f) => f.endsWith('.mjs')).map((f) => `server/${f}`)];
+  for (const f of scripts) {
+    let error = '';
+    try { execFileSync(process.execPath, ['--input-type=module', '--check'], { input: fs.readFileSync(path.join(root, f)), stdio: ['pipe', 'ignore', 'pipe'] }); } catch (err) { error = String(err.stderr).split('\n').slice(0, 4).join(' '); }
+    ok(!error, `${f} parses${error ? `: ${error}` : ''}`);
+  }
+}
+
+// Every blank in the license agreement ({seller}, {graceDays}…) is one the kiosk fills in.
+const agreementSrc = read('web/js/agreement.js');
+const filled = new Set([...agreementSrc.slice(agreementSrc.indexOf('const values = {'), agreementSrc.indexOf('};', agreementSrc.indexOf('const values = {'))).matchAll(/^\s*(\w+)[,:]/gm)].map((m) => m[1]));
+const blanks = [...new Set([...read('docs/legal/license-agreement.md').matchAll(/\{(\w+)\}/g)].map((m) => m[1]))];
+ok(blanks.length >= 5 && blanks.every((b) => filled.has(b)), `the license agreement's blanks are all filled in by web/js/agreement.js (${blanks.join(', ')})`);
+ok(/^Version: \d{4}-\d{2}-\d{2}$/m.test(read('docs/legal/license-agreement.md')), 'the license agreement has a dated Version line');
+
+const backendVersion = (src) => Number((src.match(/BACKEND_VERSION = (\d+)/) || [])[1]);
+ok(backendVersion(read('web/js/api.js')) === backendVersion(read('server/box.mjs')),
+  'the kiosk expects the Raspberry Pi version the repo ships (BACKEND_VERSION in api.js and server/box.mjs)');
+
+// Everything is local: no website, Google or Cloudflare left anywhere (the changelog keeps the history).
+{
+  const { execFileSync } = require('child_process');
+  const tracked = execFileSync('git', ['ls-files', '-co', '--exclude-standard'], { cwd: root, encoding: 'utf8' }).split('\n')
+    .filter((f) => f && fs.existsSync(path.join(root, f)) && /\.(js|mjs|json|jsonc|html|css|md|yml|sh|py|txt|xml|gradle|java)$/.test(f))
+    .filter((f) => !['CHANGELOG.md', 'tests/web.test.js', 'package-lock.json'].includes(f) && !f.startsWith('web/vendor/') && !f.startsWith('docs/reference/'));
+  const banned = /cloudflare|wrangler|workers\.dev|apps script|apps-script|google sheets?|google drive|script\.google|SITE_URL|UPDATES_FROM|relay\.mjs|license-status|statusUrl|backend-code/i;
+  for (const f of tracked) {
+    const hit = read(f).split('\n').find((l) => banned.test(l));
+    ok(!hit, `${f} has no website, Google or Cloudflare leftovers${hit ? `: ${hit.trim().slice(0, 120)}` : ''}`);
+  }
+  for (const gone of ['site', 'cloud', 'apps-script', 'downloads', 'media', 'index.html', 'sw.js', 'web/sw.js', 'server/relay.mjs', 'scripts/build-site.mjs', 'scripts/sync-backend.mjs', 'tools/license/publish.mjs', 'tools/license/switch.mjs']) {
+    ok(!fs.existsSync(path.join(root, gone)), `${gone} is gone`);
+  }
+}
 
 console.log(`web tests passed (${checks} checks)`);

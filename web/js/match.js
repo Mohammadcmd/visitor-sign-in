@@ -1,5 +1,5 @@
-// Name, company and NFC tag normalization. Mirrors the helpers in
-// apps-script/Code.gs so the kiosk's demo mode matches the real backend.
+// Name, company and NFC tag normalization, shared by the kiosk and the
+// Raspberry Pi so they match names and tags the same way.
 
 export function nameKey(s) {
   return String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase()

@@ -6,7 +6,9 @@ import android.app.admin.DevicePolicyManager;
 import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
+import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -17,6 +19,8 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import androidx.core.content.FileProvider;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -34,7 +38,9 @@ import com.getcapacitor.annotation.CapacitorPlugin;
  * settings; after that the kiosk locks itself again the next time it's shown.
  *
  * It also saves files (CSV exports, the settings backup) to the Downloads
- * folder, because downloads started by a web page don't work inside the app.
+ * folder, because downloads started by a web page don't work inside the app,
+ * and emails files (the visitor records) with the email app signed in on the
+ * tablet.
  */
 @CapacitorPlugin(name = "Kiosk")
 public class KioskPlugin extends Plugin {
@@ -100,6 +106,67 @@ public class KioskPlugin extends Plugin {
         out.put("locked", isLocked(activity));
         out.put("deviceOwner", dpm != null && dpm.isDeviceOwnerApp(activity.getPackageName()));
         call.resolve(out);
+    }
+
+    /**
+     * Opens the tablet's email app with the recipients, subject, text and the
+     * file attached; the person taps Send there. Only email apps are offered.
+     * The kiosk unlocks for a few minutes so the email app can open, and locks
+     * itself again afterwards.
+     */
+    @PluginMethod
+    public void emailFile(PluginCall call) {
+        Activity activity = getActivity();
+        String name = call.getString("name", "export.csv").replaceAll("[^A-Za-z0-9._-]", "-");
+        String text = call.getString("text", "");
+        String mime = call.getString("mime", "text/csv");
+        String subject = call.getString("subject", "");
+        String body = call.getString("body", "");
+        String[] to;
+        try {
+            JSArray list = call.getArray("to", new JSArray());
+            to = new String[list.length()];
+            for (int i = 0; i < list.length(); i++) to[i] = list.getString(i);
+        } catch (Exception e) {
+            to = new String[0];
+        }
+        try {
+            File dir = new File(getContext().getCacheDir(), "exports");
+            if (!dir.exists() && !dir.mkdirs()) throw new IOException("Storage unavailable");
+            File file = new File(dir, name);
+            try (FileOutputStream stream = new FileOutputStream(file)) {
+                stream.write(text.getBytes(StandardCharsets.UTF_8));
+            }
+            Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", file);
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType(mime);
+            send.putExtra(Intent.EXTRA_EMAIL, to);
+            send.putExtra(Intent.EXTRA_SUBJECT, subject);
+            send.putExtra(Intent.EXTRA_TEXT, body);
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            // Offer email apps only, not every app that can share a file.
+            send.setSelector(new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")));
+            unlockedUntil = SystemClock.elapsedRealtime() + UNLOCK_MS;
+            askedToPin = false;
+            final Intent chooser = Intent.createChooser(send, "Email the visitor records");
+            chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            activity.runOnUiThread(() -> {
+                try {
+                    activity.stopLockTask();
+                } catch (RuntimeException e) {
+                    // Wasn't locked.
+                }
+                try {
+                    activity.startActivity(chooser);
+                    call.resolve();
+                } catch (ActivityNotFoundException e) {
+                    call.reject("No email app is signed in on this tablet", "no_email_app", e);
+                }
+            });
+        } catch (IOException | RuntimeException e) {
+            call.reject("Couldn't prepare the email", e);
+        }
     }
 
     @PluginMethod

@@ -2,8 +2,8 @@
 // logo and colors, the visitor questions, rules and screening.
 //
 // Chosen in the setup wizard (js/setup.js). Kept on the tablet, and when the
-// kiosk is connected to Google Sheets, also in the sheet's hidden Settings tab,
-// so every tablet connected to that sheet shares them.
+// kiosk is connected to a Raspberry Pi, also on the Pi (settings.json), so
+// every tablet connected to it shares them.
 
 const LOCAL_KEY = 'kiosk-settings-v1';
 const CACHE_KEY = 'kiosk-settings-cache-v1';
@@ -79,7 +79,7 @@ export const DEFAULTS = Object.freeze({
   setupComplete: false,
   org: { name: '', tagline: '', accent: '#0a5ea8', logo: '' },
   admin: { name: '', pinHash: '' },
-  storage: 'local',            // 'local': this tablet | 'cloud': Google Sheets
+  storage: 'local',            // 'local': this tablet | 'pi': a Raspberry Pi shared by the tablets
   badges: true,                // visitors tap an NFC/RFID badge to finish signing in and to sign out
   passes: false,               // no reader: numbered visitor passes, and the kiosk tells each visitor which one to take
   form: {
@@ -94,16 +94,18 @@ export const DEFAULTS = Object.freeze({
   screening: { questions: [], declineMessage: DEFAULT_DECLINE, alertEmails: '' },
   photos: 'all',               // 'all' | 'declined' (only declined visitors) | 'off'
   quickEntry: true,            // face recognition for returning visitors (opt-in for each visitor)
-  hosts: [],                   // [{ name, email }]: suggested as visitors type, emailed on arrival (Google Sheets)
+  hosts: [],                   // [{ name, email }]: suggested as visitors type, emailed on arrival (by a Raspberry Pi)
   notifyHosts: true,
   endOfDay: '',                // 'HH:MM': sign everyone still inside out at this time each day; '' = never
-  dailySummary: false,         // Google Sheets: email the alert addresses a summary at the end-of-day time
+  dailySummary: false,         // a Raspberry Pi emails the alert addresses a summary at the end-of-day time
+  exportEmail: { every: 'off', to: '' }, // records kept locally: how often to ask staff to email the visits (off, daily, weekly, monthly), and to whom
   retentionDays: 0,            // delete visits, visitors and photos older than this (0 = keep everything)
   languages: ['en'],           // languages visitors can choose; English is always first
   translations: {},            // { es: { "English text": "texto" } } for the business's own text
   signature: { mode: 'off', emailCopy: false }, // visitors sign the rules: 'off' (tick box), 'new' visitors, 'every' visit
   license: '',                 // a license key from the vendor (see js/plans.js)
-  phone: { code: '', license: '' }, // phone sign-in by QR code (Google Sheets): the QR code's license code and key
+  phone: { code: '', license: '', wifiName: '', wifiPassword: '' }, // phone sign-in by QR code: its license code and key, and the guest Wi-Fi for the poster
+  agreement: { version: '', by: '', at: '' }, // who accepted the license agreement, when, and which version (licensing on)
   trialStarted: '',            // when setup was first finished: the Pro trial runs from here
 });
 
@@ -193,7 +195,7 @@ export function normalize(input) {
       logoFileId: str(org.logoFileId, 100),
     },
     admin: { name: str((s.admin || {}).name, 60), pinHash: str((s.admin || {}).pinHash, 100) },
-    storage: s.storage === 'cloud' ? 'cloud' : 'local',
+    storage: s.storage === 'pi' ? 'pi' : 'local',
     badges: s.badges !== false,
     passes: s.badges === false && s.passes === true,
     form: {
@@ -216,6 +218,10 @@ export function normalize(input) {
     notifyHosts: s.notifyHosts !== false,
     endOfDay: /^([01]\d|2[0-3]):[0-5]\d$/.test(s.endOfDay || '') ? s.endOfDay : '',
     dailySummary: s.dailySummary === true,
+    exportEmail: {
+      every: ['daily', 'weekly', 'monthly'].includes((s.exportEmail || {}).every) ? s.exportEmail.every : 'off',
+      to: str((s.exportEmail || {}).to, 300),
+    },
     retentionDays: [30, 90, 180, 365, 730].includes(Number(s.retentionDays)) ? Number(s.retentionDays) : 0,
     languages: ['en', ...(Array.isArray(s.languages) ? VISITOR_LANGS.slice(1).filter((c) => s.languages.includes(c)) : [])],
     translations: translationMap(s.translations),
@@ -224,9 +230,16 @@ export function normalize(input) {
       emailCopy: (s.signature || {}).emailCopy === true,
     },
     license: typeof s.license === 'string' ? s.license.trim().slice(0, 2000) : '',
+    agreement: {
+      version: str((s.agreement || {}).version, 40),
+      by: str((s.agreement || {}).by, 80),
+      at: typeof (s.agreement || {}).at === 'string' && !Number.isNaN(new Date(s.agreement.at).getTime()) ? s.agreement.at : '',
+    },
     phone: {
       code: /^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/.test((s.phone || {}).code || '') ? s.phone.code : '',
       license: typeof (s.phone || {}).license === 'string' ? s.phone.license.trim().slice(0, 2000) : '',
+      wifiName: str((s.phone || {}).wifiName, 32),
+      wifiPassword: str((s.phone || {}).wifiPassword, 63),
     },
     trialStarted: typeof s.trialStarted === 'string' && !Number.isNaN(new Date(s.trialStarted).getTime()) ? s.trialStarted : '',
   };

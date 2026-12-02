@@ -1,23 +1,23 @@
 {
   "name": "visitor-sign-in",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
-  "description": "Visitor sign-in kiosk for any business: setup wizard, NFC/RFID badges, screening questions, records on the tablet or in Google Sheets, and an Android app",
+  "description": "Visitor sign-in for Android tablets and a screenless Raspberry Pi: setup wizard, NFC/RFID badges and tap-to-sign-out, screening questions, phone sign-in on the Pi's own Wi-Fi, and emailed records. Everything stays local.",
   "scripts": {
     "start": "python3 -m http.server 8080",
-    "test": "node tests/apps-script.test.js && node tests/web.test.js && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/license.test.mjs && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/engine.test.mjs && node scripts/sync-backend.mjs --check",
-    "test:e2e": "node tests/kiosk.e2e.js",
-    "sync-backend": "node scripts/sync-backend.mjs",
+    "test": "node tests/web.test.js && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/license.test.mjs && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/engine.test.mjs && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/server.test.mjs && python3 tests/reader_test.py && node scripts/sync-agreement.mjs --check",
+    "test:e2e": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON tests/kiosk.e2e.js",
     "icons": "node tools/icons/render.js",
-    "android:sync": "node scripts/sync-backend.mjs && cap sync android",
+    "android:sync": "cap sync android",
     "android:build": "node scripts/build-android.mjs",
     "license:keygen": "node tools/license/keygen.mjs",
     "license:issue": "node tools/license/issue.mjs",
     "license:renew": "node tools/license/renew.mjs",
-    "license:off": "node tools/license/switch.mjs off",
-    "license:on": "node tools/license/switch.mjs on",
     "license:list": "node tools/license/list.mjs",
-    "license:payments": "node tools/license/list.mjs payments"
+    "license:payments": "node tools/license/list.mjs payments",
+    "server": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --disable-warning=ExperimentalWarning server/visitor-server.mjs",
+    "server:zip": "node scripts/build-server.mjs",
+    "sync-agreement": "node scripts/sync-agreement.mjs"
   },
   "devDependencies": {
     "@capacitor/android": "^8.0.0",

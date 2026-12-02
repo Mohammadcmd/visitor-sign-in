@@ -1,16 +1,17 @@
-// Talks to the Google Sheets backend (apps-script/Code.gs), or keeps everything
-// on this tablet. Both answer the same actions with the same JSON, so the rest
-// of the kiosk never needs to know which one it's using.
+// Talks to the Raspberry Pi that keeps the records (server/), or keeps
+// everything on this tablet. Both run the same engine (engine.js) and answer the
+// same actions with the same JSON, so the rest of the kiosk never needs to know
+// which one it's using.
 import { CONFIG } from '../config.js';
 import { settings, saveLocal, useSettings } from './settings.js';
 import { createEngine, emptyStore, makeClock, READS } from './engine.js';
 
-export const MODE = CONFIG.PHONE ? 'phone' : CONFIG.API_URL ? 'cloud' : CONFIG.DEMO ? 'demo' : 'local';
+export const MODE = CONFIG.PHONE ? 'phone' : CONFIG.API_URL ? 'pi' : CONFIG.DEMO ? 'demo' : 'local';
 export const DEMO = MODE === 'demo';
 export const ON_TABLET = MODE === 'local' || MODE === 'demo';
 /** A visitor's own phone (the QR code by the door): only signing in and out. */
 export const PHONE = MODE === 'phone';
-export const BACKEND_VERSION = 7;
+export const BACKEND_VERSION = 8;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const RETRY_WAITS = [0, 1500, 4000];
@@ -30,7 +31,7 @@ async function send(url, key, action, args, rid) {
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   try {
     // text/plain keeps this a "simple" request, so the browser skips the CORS
-    // preflight that Apps Script can't answer.
+    // preflight (a simple request: no extra round trip).
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -46,7 +47,7 @@ async function send(url, key, action, args, rid) {
   }
 }
 
-/** How many writes are waiting to be sent to the Google Sheet (shown in Diagnostics). */
+/** How many writes are waiting to be sent to the Raspberry Pi (shown in Diagnostics). */
 export const pendingCount = () => (ON_TABLET ? 0 : readOutbox().length);
 
 /**
@@ -135,7 +136,7 @@ export async function flushOutbox() {
       } catch {
         return; // still offline; try again later
       }
-      // The sheet was busy: keep it for the next round (the request id stops it being written twice).
+      // The Raspberry Pi was busy: keep it for the next round (the request id stops it being written twice).
       if (res && res.ok === false && res.error === 'busy') return;
       writeOutbox(readOutbox().filter((x) => x.rid !== item.rid));
     }
@@ -168,7 +169,7 @@ function writeOutbox(box) {
   }
 }
 
-if (MODE === 'cloud') {
+if (MODE === 'pi') {
   window.addEventListener('online', flushOutbox);
   setInterval(flushOutbox, 30 * 1000);
   setTimeout(flushOutbox, 3000);
@@ -211,8 +212,8 @@ export const photos = (() => {
 // ------------------------------------------------------------------ on this tablet (and demo mode)
 //
 // The records are kept in this browser; the actions themselves are the shared
-// engine (js/engine.js), which mirrors apps-script/Code.gs action for action, so
-// a kiosk kept on the tablet behaves exactly like one connected to Google Sheets.
+// engine (js/engine.js), which the Raspberry Pi runs too (server/box.mjs), so
+// a kiosk kept on the tablet behaves exactly like one connected to a Raspberry Pi.
 
 const STORE = DEMO ? 'kiosk-demo-v1' : 'kiosk-local-v1';
 
@@ -266,7 +267,7 @@ let tail = Promise.resolve();
 async function local(action, a) {
   // One action at a time, like the backend's script lock.
   const run = tail.then(async () => {
-    // Demo mode pauses a moment, as a real sheet would; on the tablet there's no waiting.
+    // Demo mode pauses a moment, as a network would; on the tablet there's no waiting.
     if (DEMO) await sleep(120);
     const s = load();
     let out;

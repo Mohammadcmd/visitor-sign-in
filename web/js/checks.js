@@ -11,7 +11,7 @@ const CHECKS = [
   ['camera', 'Camera'],
   ['face', 'Face recognition'],
   ['reader', 'Badge reader'],
-  ['internet', 'Internet'],
+  ['internet', 'Network'],
   ['clock', 'Date and time'],
   ['storage', 'Storage'],
   ['screen', 'Screen'],
@@ -111,7 +111,7 @@ async function checkStorage() {
     const free = est ? (est.quota - est.usage) / 1e9 : 0;
     const room = est ? ` ${free >= 1 ? `${free.toFixed(1)} GB` : `${Math.round(free * 1000)} MB`} free.` : '';
     if (kept) set('storage', 'ok', `Records saved on this tablet stay there.${room}`);
-    else set('storage', 'warn', `The browser may clear saved records if it runs low on space.${room} Add the kiosk to the Home Screen, or use the Android app. (Not a worry with Google Sheets.)`);
+    else set('storage', 'warn', `The browser may clear saved records if it runs low on space.${room} Use the Android app. (Not a worry with a Raspberry Pi.)`);
   } catch {
     set('storage', 'warn', "Couldn't check the storage. Records on this tablet may not be kept by this browser.");
   }
@@ -122,7 +122,7 @@ async function checkInternet(me) {
   const now = new Date().toLocaleString([], { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const clockText = `${now}, ${zone.replace(/_/g, ' ')}.`;
   if (!navigator.onLine) {
-    set('internet', 'warn', 'Offline. Records kept on this tablet work without internet; Google Sheets, emails and updates need it. Check the Wi-Fi.');
+    set('internet', 'warn', 'No network. Records kept on this tablet work without one; a Raspberry Pi needs the tablet on the office network. Check the Wi-Fi.');
     set('clock', 'info', `${clockText} If this is wrong, set the date, time and time zone in the tablet's settings.`);
     return;
   }
@@ -137,10 +137,8 @@ async function checkInternet(me) {
     return;
   }
   const ms = Math.round(performance.now() - t0);
-  let google = true;
-  try { await fetch('https://script.google.com/favicon.ico', { mode: 'no-cors', cache: 'no-store' }); } catch { google = false; }
   if (me !== run) return;
-  set('internet', google ? 'ok' : 'warn', google ? `Online, ${ms < 400 ? 'fast' : 'a little slow'} (${ms} ms). Google can be reached.` : "Online, but Google can't be reached. A firewall may block it: Google Sheets needs script.google.com.");
+  set('internet', 'ok', `Connected to a network${ms > 400 ? ', a little slow' : ''}.`);
   const server = Date.parse(res.headers.get('date') || '');
   const off = Number.isNaN(server) ? 0 : Math.round((Date.now() - server) / 60000);
   if (Math.abs(off) >= 5) set('clock', 'warn', `${clockText} The clock is about ${Math.abs(off)} minutes ${off > 0 ? 'fast' : 'slow'}: turn on automatic date and time in the tablet's settings.`);
@@ -156,7 +154,7 @@ async function checkCamera(me) {
   } catch (err) {
     if (me !== run) return;
     const name = err?.name || '';
-    const how = native ? "Settings → Apps → Visitor Sign-In → Permissions → Camera → Allow" : 'the camera button in the address bar, or Settings → Safari → Camera → Allow on an iPad';
+    const how = native ? "Settings → Apps → Visitor Sign-In → Permissions → Camera → Allow" : 'the camera button in the address bar';
     const text = name === 'NotAllowedError' ? `The camera is blocked. Allow it: ${how}. Then tap Check again.`
       : name === 'NotFoundError' || name === 'OverconstrainedError' ? 'No camera found. Photos and quick entry need a front camera; everything else works without one.'
         : name === 'NotReadableError' ? 'Another app is using the camera. Close it, then tap Check again.'
@@ -174,7 +172,7 @@ async function checkCamera(me) {
     await face.loadModels();
   } catch {
     if (me !== run) return;
-    set('face', 'warn', "Face recognition couldn't load, so quick entry won't work. Photos and everything else do. Check the internet and tap Check again.");
+    set('face', 'warn', "Face recognition couldn't load, so quick entry won't work. Photos and everything else do. Tap Check again.");
     return;
   }
   const until = Date.now() + 20000;

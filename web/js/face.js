@@ -1,4 +1,4 @@
-// Camera and face recognition. Everything runs on the iPad: face-api.js turns a
+// Camera and face recognition. Everything runs on the tablet: face-api.js turns a
 // face into 128 numbers (a "descriptor"), and matching compares those numbers
 // with the descriptors of visitors who opted into quick entry.
 import { CONFIG } from '../config.js';

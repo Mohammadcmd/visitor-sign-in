@@ -19,11 +19,10 @@
 // The trial works the same way: everything for trialDays after setup, then a
 // license is needed.
 //
-// Switching a license off early (a bounced check) or renewing it without
-// anyone typing a key: when online, the kiosk reads its license's status file
-// from PAYWALL.statusUrl a few times a day. tools/license/status.mjs writes
-// those files; put the folder on any website.
+// Everything is checked offline, on the tablet: nothing is fetched from
+// anywhere. To renew, the customer enters the new key (or scans its QR code).
 import { settings } from './settings.js';
+import { b64url, verifySigned } from './signed.js';
 
 export const PAYWALL = {
   enabled: false,
@@ -36,17 +35,17 @@ export const PAYWALL = {
   supportPhone: '',
   // Shown on the license screen, such as '$499 per kiosk, then $149 a year'.
   price: '',
+  // The law the license agreement is under, such as 'the State of Ohio' (docs/legal/license-agreement.md).
+  law: '',
   // Your checkout page (a Stripe Payment Link…). Shown as a link and a QR code. Checks are welcome too.
   buyUrl: '',
-  // Where the license status files are (tools/license/status.mjs), such as 'https://licenses.example.com/'.
-  statusUrl: '',
   // The public half of your signing key, from tools/license/keygen.mjs: { kty: 'EC', crv: 'P-256', x: '…', y: '…' }
   publicKey: null,
 };
 
 /** What a license includes (every feature; listed on the license screen). */
 export const FEATURES = {
-  cloud: 'Google Sheets, several tablets and email alerts',
+  cloud: 'A Raspberry Pi: several tablets sharing one log, screenless sign-in and email',
   screening: 'Screening questions',
   hostEmails: 'Emails to hosts when their visitor arrives',
   expected: 'Expected visitors',
@@ -68,7 +67,7 @@ export const can = () => true;
 
 // ------------------------------------------------------------------ this tablet
 
-const KEYS = { code: 'kiosk-tablet-code', license: 'kiosk-license-v1', status: 'kiosk-license-status-v1', time: 'kiosk-server-time' };
+const KEYS = { code: 'kiosk-tablet-code', license: 'kiosk-license-v1', time: 'kiosk-latest-time' };
 const local = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* storage not available */ } },
@@ -96,26 +95,13 @@ export function tabletCode() {
   return code;
 }
 
-/** The latest time a server has told us, so setting the tablet's clock back doesn't stretch a license. */
+/** The latest date this tablet has seen, so setting its clock back doesn't stretch a license. */
 function trustedNow() {
-  const server = Number(local.get(KEYS.time)) || 0;
-  return Math.max(Date.now(), server);
+  const seen = Number(local.get(KEYS.time)) || 0;
+  return Math.max(Date.now(), seen);
 }
 
-// ------------------------------------------------------------------ keys and status files
-
-const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const unb64url = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));
-
-async function verifySigned(prefix, text, publicKey) {
-  const m = new RegExp(`^${prefix}\\.([A-Za-z0-9_-]+)\\.([A-Za-z0-9_-]+)$`).exec(String(text || '').trim().replace(/\s+/g, ''));
-  if (!m) return { error: 'format' };
-  if (!publicKey || !crypto?.subtle) return { error: 'no_key' };
-  const pub = await crypto.subtle.importKey('jwk', publicKey, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
-  const good = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, pub, unb64url(m[2]), new TextEncoder().encode(`${prefix}.${m[1]}`));
-  if (!good) return { error: 'signature' };
-  try { return { data: JSON.parse(new TextDecoder().decode(unb64url(m[1]))) }; } catch { return { error: 'signature' }; }
-}
+// ------------------------------------------------------------------ license keys
 
 /**
  * Checks a license key. Resolves with its details ({ id, customer, tablet,
@@ -138,14 +124,7 @@ export async function verifyLicense(text, publicKey = PAYWALL.publicKey, forTabl
   return info;
 }
 
-/** Checks a license status file: { id, status: 'active' | 'off', key (a renewed license), at }. */
-export async function verifyStatus(text, publicKey = PAYWALL.publicKey) {
-  const { data, error } = await verifySigned('VSS1', text, publicKey);
-  if (error) return null;
-  return { id: String(data.id || ''), status: data.status === 'off' ? 'off' : 'active', key: String(data.key || ''), at: String(data.at || '') };
-}
-
-/** For tools and tests: the text a license key or status file signs. */
+/** For tools and tests: the text a license key signs. */
 export const signedPart = (payload, prefix = 'VSI1') => `${prefix}.${b64url(new TextEncoder().encode(JSON.stringify(payload)))}`;
 
 // ------------------------------------------------------------------ the license, worked out
@@ -156,7 +135,7 @@ let state = OFF;
 /** The license state: 'off' (no paywall), 'trial', 'licensed', 'grace' (overdue but working) or 'paused'. */
 export const entitlement = () => state;
 
-/** New sign-ins are paused: the trial ended, the license lapsed (after the grace period), or it was switched off. */
+/** New sign-ins are paused: the trial ended, or the license lapsed (after the grace period). */
 export const isPaused = () => state.status === 'paused';
 
 const endOfDay = (ymd) => new Date(`${ymd}T23:59:59`).getTime();
@@ -171,30 +150,16 @@ export function saveKey(text) {
   local.set(KEYS.license, String(text || '').trim());
 }
 
-/** Works out the license from the key on this tablet, its status file and the trial. Call after anything changes. */
+/** Works out the license from the key on this tablet and the trial. Call after anything changes. */
 export async function refresh(s = settings()) {
   if (!PAYWALL.enabled) { state = OFF; return state; }
   const tablet = tabletCode();
   const now = trustedNow();
+  local.set(KEYS.time, String(now));
   let license = null, error = '';
   const key = savedKey() || s.license || '';
   if (key) {
     try { license = await verifyLicense(key, PAYWALL.publicKey, tablet); } catch (err) { error = err.message; }
-  }
-
-  // The status file you publish: a renewal to pick up, or the license switched off.
-  const status = license && await verifyStatus(local.get(KEYS.status));
-  if (license && status && status.id === license.id) {
-    if (status.key && status.key !== key) {
-      try {
-        const renewed = await verifyLicense(status.key, PAYWALL.publicKey, tablet);
-        if (renewed.id === license.id && (!renewed.expires || renewed.expires > license.expires)) { saveKey(status.key); license = renewed; }
-      } catch { /* a renewal for another tablet: ignore it */ }
-    }
-    if (status.status === 'off') {
-      state = { ...OFF, status: 'paused', license, reason: 'off', tablet, error: '' };
-      return state;
-    }
   }
 
   if (license) {
@@ -224,32 +189,7 @@ export async function refresh(s = settings()) {
   return state;
 }
 
-/**
- * Reads this license's status file (when online) and works the license out
- * again. A missing file or no network changes nothing.
- */
-export async function checkStatus(fetchImpl = (url, init) => fetch(url, init)) {
-  await refresh();
-  if (!PAYWALL.enabled || !PAYWALL.statusUrl || !state.license?.id) return state;
-  try {
-    const url = `${PAYWALL.statusUrl.replace(/\/?$/, '/')}${encodeURIComponent(state.license.id)}.txt`;
-    const res = await fetchImpl(url, { cache: 'no-store' });
-    const date = Date.parse(res.headers.get('Date') || '');
-    if (date && date > (Number(local.get(KEYS.time)) || 0)) local.set(KEYS.time, String(date));
-    if (res.ok) {
-      const text = (await res.text()).trim();
-      const status = await verifyStatus(text);
-      if (status && status.id === state.license.id) {
-        const at = Date.parse(status.at);
-        if (at && at > (Number(local.get(KEYS.time)) || 0)) local.set(KEYS.time, String(at));
-        local.set(KEYS.status, text);
-      }
-    }
-  } catch { /* offline: try again later */ }
-  return refresh();
-}
-
-/** For tests: forget this tablet's license, status and code. */
+/** For tests: forget this tablet's license and code. */
 export function forgetTablet() {
   for (const k of Object.values(KEYS)) local.del(k);
   code = null;

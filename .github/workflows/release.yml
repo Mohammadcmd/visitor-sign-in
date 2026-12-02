@@ -2,9 +2,8 @@ name: Release
 
 # Push a tag like v1.0.0 (matching package.json's version) to publish a GitHub
 # Release with:
-#   visitor-sign-in-<version>.apk      the Android app
-#   visitor-sign-in-web-<version>.zip  the browser kiosk, to host anywhere over HTTPS
-#   Code.gs                            the Google Sheets backend script
+#   visitor-sign-in-<version>.apk      the Android app for the tablets
+#   visitor-sign-in-pi-<version>.zip   the Raspberry Pi program and its installer (server/README.md)
 # The release notes come from CHANGELOG.md. With the KIOSK_KEYSTORE_* secrets
 # (see android/README.md) the APK is release-signed, so it installs as an update.
 on:
@@ -49,11 +48,7 @@ jobs:
       - name: Package the release files
         run: |
           mv dist/visitor-sign-in.apk "dist/visitor-sign-in-$VERSION.apk"
-          cp -r web dist/web
-          sed -i "s/^const BUILD = 'dev';/const BUILD = '$VERSION-${GITHUB_SHA::8}';/" dist/web/sw.js
-          grep -q "const BUILD = '$VERSION-" dist/web/sw.js
-          (cd dist/web && zip -qr "../visitor-sign-in-web-$VERSION.zip" .)
-          cp apps-script/Code.gs dist/Code.gs
+          node scripts/build-server.mjs --out "dist/visitor-sign-in-pi-$VERSION.zip"
           node -e "const s=require('fs').readFileSync('CHANGELOG.md','utf8');const i=s.indexOf('## '+process.env.VERSION);const j=s.indexOf('\n## ',i+1);process.stdout.write(i<0?'See CHANGELOG.md':s.slice(s.indexOf('\n',i)+1,j<0?undefined:j).trim())" > dist/notes.md
           if [ -z "$KIOSK_KEYSTORE_BASE64" ]; then printf '\n\n> This APK is debug-signed. To install later versions as updates, add the release signing secrets (android/README.md).\n' >> dist/notes.md; fi
         env:
@@ -64,6 +59,5 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" \
             "dist/visitor-sign-in-$VERSION.apk" \
-            "dist/visitor-sign-in-web-$VERSION.zip" \
-            dist/Code.gs \
+            "dist/visitor-sign-in-pi-$VERSION.zip" \
             --title "Visitor Sign-In $VERSION" --notes-file dist/notes.md
