@@ -35,5 +35,5 @@ console.log(`Licenses${due === null ? '' : ` ending by ${new Date(Date.now() + d
 for (const l of list) {
   const d = left(l);
   const when = !l.until ? 'no end date' : d < 0 ? `ENDED ${l.until} (${-d} days ago)` : `paid until ${l.until} (${d} days)`;
-  console.log(`  ${l.id}  ${l.customer}  tablet ${l.tablet || 'any'}  ${when}${l.status === 'off' ? '  [switched off]' : ''}${l.email ? `  ${l.email}` : ''}`);
+  console.log(`  ${l.id}  ${l.customer}  tablet ${l.tablet || 'any'}  ${when}${l.email ? `  ${l.email}` : ''}`);
 }

@@ -5,7 +5,7 @@ These are **drafts for a lawyer to review before you sell**. They're written to 
 | Document | Who it's for | Where it's shown |
 |---|---|---|
 | [license-agreement.md](license-agreement.md) | The businesses that buy the kiosk | In setup, when licensing is switched on: the business accepts it, and who accepted it and when is kept with the settings. Also in Admin → Settings → License |
-| [privacy-policy.md](privacy-policy.md) | Your customers and your website visitors | On your website |
+| [privacy-policy.md](privacy-policy.md) | Your customers | Sent with a quote or invoice, or wherever you sell |
 | [../privacy-notice.md](../privacy-notice.md) | Visitors, posted by the kiosk | By each kiosk (the business fills it in) |
 
 ## Before you use them

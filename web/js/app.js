@@ -10,9 +10,10 @@ import {
   quickEntryOn, splitOption, demoSettings, hostMatches, timeLabel,
 } from './settings.js';
 import { initSetup, openSetup, setupTap } from './setup.js';
-import { Kiosk, saveFile, toCsv, dateStamp } from './files.js';
+import { Kiosk, saveFile, emailFile, toCsv, dateStamp } from './files.js';
+import { VISIT_HEADER, visitRow } from './csv.js';
 import { t, tc, setLang, lang, LANGS, translateDom, locale } from './i18n.js';
-import { PAYWALL, FEATURES, can, entitlement, refresh as refreshPlan, verifyLicense, isPaused, tabletCode, saveKey, checkStatus, usePoint } from './plans.js';
+import { PAYWALL, FEATURES, can, entitlement, refresh as refreshPlan, verifyLicense, isPaused, tabletCode, saveKey, usePoint } from './plans.js';
 import { SignaturePad } from './signature.js';
 import { AGREEMENT_VERSION, AGREEMENT_TITLE, agreementHtml, agreementAccepted } from './agreement.js';
 // QR codes are only drawn in the admin screen, so their code loads when first needed.
@@ -66,29 +67,30 @@ const kb = new Keyboard($('[data-keyboard]'));
 
 // On a visitor's phone (the QR code by the door) its own keyboard is used: the
 // visitor fields are ordinary inputs, so its "next" key and autofill work too.
+// So does an office computer opening the admin screen from the Raspberry Pi's
+// own address (the tablets' app has its own copy of the kiosk).
+const OFFICE_COMPUTER = MODE === 'pi' && !window.Capacitor?.isNativePlatform?.() && (() => { try { return new URL(CONFIG.API_URL).origin === location.origin; } catch { return false; } })();
+const OWN_KEYBOARD = !!PHONE || OFFICE_COMPUTER;
 function nativeInput(input) {
-  if (!PHONE || !input || !input.readOnly) return;
+  if (!OWN_KEYBOARD || !input || !input.readOnly) return;
   input.readOnly = false;
   const mode = { email: 'email', digits: 'numeric', url: 'url' }[input.dataset.kb];
   if (mode) input.setAttribute('inputmode', mode); else input.removeAttribute('inputmode');
   if (input.dataset.cap === 'words') input.setAttribute('autocapitalize', 'words');
 }
 const nativeInputs = (root) => $$('input[readonly]', root).forEach(nativeInput);
-if (PHONE) {
-  document.body.classList.add('phone');
+if (OWN_KEYBOARD) {
+  document.body.classList.add(PHONE ? 'phone' : 'office-computer');
   document.addEventListener('pointerdown', (e) => nativeInput(e.target.closest?.('input[readonly]')), true);
-  kb.open = (input) => nativeInput(input);
+  kb.open = (input) => { nativeInput(input); if (OFFICE_COMPUTER && input) input.focus(); };
   kb.close = () => {};
 }
 
 /** Quick entry is on in the settings, and the plan includes it. */
 const quickOn = (s = settings()) => quickEntryOn(s) && can('quickEntry');
 
-/**
- * Who signs the rules with a finger: 'off', 'new' visitors, or 'every' visit (rules and plan permitting).
- * An Apps Script older than version 5 can't keep a signature, so until it's updated visitors tick the box.
- */
-const signMode = (s = settings()) => (s.form.rules.length && can('signatures') && !state.oldBackend ? s.signature.mode : 'off');
+/** Who signs the rules with a finger: 'off', 'new' visitors, or 'every' visit (rules and plan permitting). */
+const signMode = (s = settings()) => (s.form.rules.length && can('signatures') ? s.signature.mode : 'off');
 const EMAIL_OK = /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]+$/;
 
 const pad = new SignaturePad($('[data-sign-pad]'), {
@@ -189,7 +191,12 @@ function errorText(res) {
     case 'kiosk_key': case 'not_connected': return t('This kiosk is not connected correctly. Please see the front desk.');
     case 'phone_link': case 'not_allowed': case 'not_on_phone': return t("This sign-in link isn't working. Please see the front desk.");
     case 'too_many': return t('Lots of people are signing in right now. Please try again in a few minutes, or see the front desk.');
-    case 'unknown_action': return 'This needs the latest Apps Script code. Admin → Settings → Copy the latest Apps Script code, then deploy a new version.';
+    case 'unknown_action': return 'This needs a newer version on the Raspberry Pi: install the latest Visitor Sign-In on it (server/README.md).';
+    case 'mail_address': return 'Check the email address.';
+    case 'mail_server': return "This email service isn't one it knows: open \"Mail server\" and enter its outgoing (SMTP) server and port, from the service's help pages.";
+    case 'mail_password': return 'Enter the app password for this email account.';
+    case 'backup_path': return 'Enter the shared folder like //192.168.1.30/Backups: the computer (or its address), then the shared folder.';
+    case 'backup_user': case 'backup_password': return 'Check the user name and password.';
     default: return t('Something went wrong. Please see the front desk.');
   }
 }
@@ -484,7 +491,6 @@ async function refreshAttention() {
   const count = $('[data-attn-count]');
   count.hidden = !state.attention;
   count.textContent = state.attention;
-  if (MODE === 'cloud' && (res.version || 1) < BACKEND_VERSION) state.oldBackend = true;
 }
 
 // ------------------------------------------------------------------ visitor questions
@@ -570,7 +576,6 @@ function renderStep({ instant = false, back = false } = {}) {
     const signing = signMode() !== 'off';
     $('[data-agree]').hidden = signing;
     $('[data-sign-box]').hidden = !signing;
-    $('[data-sign-email]').hidden = !(signing && (MODE === 'cloud' || PHONE) && !CONFIG.BOX && settings().signature.emailCopy);
     $('[data-screen="form"] .step[data-step="rules"]').classList.toggle('signing', signing);
     if (signing) setTimeout(() => pad.resize(), 450); // after the step transition
   }
@@ -685,7 +690,9 @@ async function lookUpExpected() {
   const note = $('[data-expected-note]');
   note.hidden = !e;
   if (!e) return;
-  note.textContent = e.host ? t("Welcome, {name}! We're expecting you. {host} will be told you're here.", { name: first, host: e.host }) : t("Welcome, {name}! We're expecting you.", { name: first });
+  // Hosts are only told (by email) with a Raspberry Pi.
+  const told = e.host && MODE === 'pi' && settings().notifyHosts && settings().hosts.some((h) => h.email && h.name.toLowerCase() === e.host.toLowerCase());
+  note.textContent = told ? t("Welcome, {name}! We're expecting you. {host} will be told you're here.", { name: first, host: e.host }) : t("Welcome, {name}! We're expecting you.", { name: first });
   for (const [name, value] of [['company', e.company], ['visiting', e.host], ['purpose', e.purpose]]) {
     const input = $(`[data-screen="form"] input[name="${name}"]`);
     if (!value || !input || input.value.trim()) continue;
@@ -869,18 +876,13 @@ async function submitNewVisitor(quickEntry, origin) {
 async function afterIdentified(origin) {
   if (settings().badges) { show('badge', { origin }); return; }
   busy(true, 'Signing you in…');
-  // Numbered passes: the kiosk gives out the next free one (a phone's sign-in does it on the sheet).
+  // Numbered passes: the kiosk gives out the next free one (a phone's sign-in does it on the Raspberry Pi).
   const withPass = settings().passes && !PHONE;
-  let res = await api(withPass ? 'assignPass' : 'checkIn', {
+  const res = await api(withPass ? 'assignPass' : 'checkIn', {
     visitorId: state.visitor.id, method: state.method, flags: state.result?.flags || [], override: state.override || undefined,
     visiting: state.answers.visiting, purpose: canonicalPurpose(state.answers.purpose), expectedId: state.expected?.id,
     ...(state.flow === 'returning' ? signedFields() : {}),
   });
-  // An Apps Script older than version 7 doesn't give out passes: sign in without one.
-  if (withPass && !res.ok && res.error === 'unknown_action') {
-    res = await api('checkIn', { visitorId: state.visitor.id, method: state.method, flags: state.result?.flags || [], override: state.override || undefined, visiting: state.answers.visiting, purpose: canonicalPurpose(state.answers.purpose), expectedId: state.expected?.id });
-    if (res.ok) res.noPass = true;
-  }
   busy(false);
   if (!res.ok) {
     // The phone's visitor is no longer on file (deleted, say): start again as new.
@@ -1487,7 +1489,7 @@ async function loadAttention() {
       <div class="who"><strong>${esc(it.first)} ${esc(it.last)}</strong>
         <span class="meta">${esc(it.company)}${it.visiting ? ` · visiting ${esc(it.visiting)}` : ''} · ${esc(timeOf(it.when))}${it.inside ? ' · inside now' : ''}</span>
         <span class="reason">${esc(it.screening)}</span>
-        ${it.photo && !it.photo.startsWith('data:') ? `<span class="meta drive-note">Photo saved in Google Drive</span>` : ''}</div>
+</div>
       <span class="pill ${it.kind}">${esc(it.label)}</span>
       <div class="actions">
         ${it.kind === 'declined' && !it.allowed ? `<button type="button" data-allow="${i}">Let in</button>` : ''}
@@ -1495,7 +1497,7 @@ async function loadAttention() {
       </div>
     </div>`).join('');
   fx.cascade(list, { step: 40 });
-  // Photos kept in Google Drive are fetched one at a time.
+  // Photos not sent with the list are fetched one at a time.
   (async () => {
     for (const [i, it] of res.items.entries()) {
       if (!it.photo || it.photo.startsWith('data:')) continue;
@@ -1552,9 +1554,7 @@ async function loadExpected() {
   const list = $('[data-expected-list]');
   $('[data-expected-new]').hidden = !can('expected');
   if (!can('expected')) { list.innerHTML = upsell('expected'); return; }
-  $('[data-expected-hint]').textContent = MODE === 'cloud' && !CONFIG.BOX
-    ? 'Visitors staff are expecting today and in the next two weeks. When they sign in, their company, host and purpose are filled in for them. Staff can also type rows straight into the Expected tab of your Google Sheet: a date, a first and last name, and anything else.'
-    : 'Visitors staff are expecting today and in the next two weeks. When they sign in, their company, host and purpose are filled in for them.';
+  $('[data-expected-hint]').textContent = 'Visitors staff are expecting today and in the next two weeks. When they sign in, their company, host and purpose are filled in for them.';
   list.innerHTML = '<div class="empty">Loading…</div>';
   const res = await adminApi('adminExpected', { days: 14 });
   if (!res.ok) { list.innerHTML = `<div class="empty">${esc(errorText(res))}</div>`; return; }
@@ -1654,7 +1654,7 @@ async function loadHistory() {
     b.classList.toggle('on', on);
     b.setAttribute('aria-checked', String(on));
   });
-  $('[data-export-visitors]').hidden = MODE === 'cloud';
+  $('[data-export-visitors]').hidden = MODE === 'pi';
   list.innerHTML = '<div class="empty">Loading…</div>';
   const res = await adminApi('adminHistory', { days: hist.days, q: hist.q });
   if (!res.ok) { list.innerHTML = `<div class="empty">${esc(errorText(res))}</div>`; note.textContent = ''; return; }
@@ -1663,7 +1663,7 @@ async function loadHistory() {
   const n = res.visits.length;
   note.textContent = `${n ? n.toLocaleString() : 'No'} visit${n === 1 ? '' : 's'} ${span}${hist.q ? ` matching "${hist.q}"` : ''}.`
     + (n > HISTORY_SHOWN ? ` Showing the latest ${HISTORY_SHOWN}; the export has them all.` : '')
-    + (MODE === 'cloud' ? ` ${CONFIG.BOX ? 'The Raspberry Pi or PC' : 'Your Google Sheet'} keeps every visit.` : '');
+    + (MODE === 'pi' ? ' The Raspberry Pi keeps every visit.' : '');
   if (!n) { list.innerHTML = '<div class="empty">Nothing to show.</div>'; return; }
   list.innerHTML = res.visits.slice(0, HISTORY_SHOWN).map((v) => {
     const declined = /^declined/i.test(v.kind || '') || /^declined/i.test(v.screening || '');
@@ -1684,7 +1684,7 @@ async function loadHistory() {
   $$('[data-signed]', list).forEach((b) => b.addEventListener('click', () => showSigned(b.dataset.signed)));
 }
 
-/** Shows what a visitor signed: the rules as they saw them and their signature (with Google Sheets, a QR code to the PDF). */
+/** Shows what a visitor signed: the rules as they saw them, and their signature. */
 async function showSigned(visitId) {
   busy(true, 'One moment…');
   const res = await adminApi('adminSignature', { visitId });
@@ -1697,9 +1697,6 @@ async function showSigned(visitId) {
   $('[data-signed-rules]').hidden = !ag;
   $('[data-signed-statement]').textContent = ag ? ag.statement : '';
   $('[data-signed-image]').src = res.signature || '';
-  const link = $('[data-signed-link]');
-  link.hidden = !res.signedCopy;
-  if (res.signedCopy) link.innerHTML = `${await qrSvg(res.signedCopy, { size: 120, label: 'Link to the signed copy' })}<span>The full signed copy, with the rules as the visitor saw them, is a PDF in your Google Drive. Scan to open it on your phone:<br><code>${esc(res.signedCopy)}</code></span>`;
   $('[data-overlay="signed"]').hidden = false;
 }
 $('[data-signed-close]').addEventListener('click', () => { $('[data-overlay="signed"]').hidden = true; });
@@ -1742,13 +1739,9 @@ async function exportFile(name, text) {
 
 $('[data-export-visits]').addEventListener('click', () => {
   if (!requirePro('export')) return;
-  const rows = hist.visits.map((v) => [
-    v.signedIn ? new Date(v.signedIn).toLocaleString() : '', v.signedOut ? new Date(v.signedOut).toLocaleString() : '',
-    v.first, v.last, v.company, v.visiting, v.purpose, v.kind, v.badge, v.method, v.signedOutBy, v.screening, v.hostNotified,
-    /^https?:/.test(v.signedCopy || '') ? v.signedCopy : v.signedCopy ? 'Yes' : '',
-  ]);
+  const rows = hist.visits.map((v) => visitRow(v));
   if (!rows.length) { toast('No visits to export. Pick a longer period.'); return; }
-  exportFile(`visits-${dateStamp()}.csv`, toCsv(['Signed in', 'Signed out', 'First name', 'Last name', 'Company', 'Visiting', 'Purpose', 'Kind', 'Badge', 'How they signed in', 'Signed out by', 'Screening', 'Host notified', 'Signed copy'], rows));
+  exportFile(`visits-${dateStamp()}.csv`, toCsv(VISIT_HEADER, rows));
 });
 
 $('[data-export-visitors]').addEventListener('click', async () => {
@@ -1862,7 +1855,8 @@ async function loadBadges() {
   fx.cascade(list, { step: 30 });
   $$('[data-link]', list).forEach((btn) => btn.addEventListener('click', () => {
     state.adminMode = { type: 'link', badge: btn.dataset.link };
-    adminBanner(`Tap badge ${btn.dataset.link}'s card on the reader now.`, true);
+    adminBanner(MODE === 'pi' ? `Tap badge ${btn.dataset.link}'s card on the reader now (this tablet's, or the Raspberry Pi's).` : `Tap badge ${btn.dataset.link}'s card on the reader now.`, true);
+    watchPiReader();
   }));
   $$('[data-retire]', list).forEach((btn) => btn.addEventListener('click', () => confirmTap(btn, 'Tap again to retire', async () => {
     const r = await adminApi('adminRetireBadge', { badge: btn.dataset.retire });
@@ -1878,8 +1872,31 @@ async function loadBadges() {
 
 $('[data-add-badge]').addEventListener('click', () => {
   state.adminMode = { type: 'add' };
-  adminBanner('Tap a new badge card on the reader. It gets the next number (V1, V2, …). Keep tapping to add more.', true);
+  adminBanner(`Tap a new badge card on the reader${MODE === 'pi' ? " (this tablet's, or the Raspberry Pi's)" : ''}. It gets the next number (V1, V2, …). Keep tapping to add more.`, true);
+  watchPiReader();
 });
+
+/**
+ * Linking or adding badges with a Raspberry Pi: taps on the Pi's own reader
+ * count too. While the admin screen asks, the Pi doesn't sign anyone out on a tap.
+ */
+let piReaderTimer = null;
+async function watchPiReader() {
+  if (MODE !== 'pi' || piReaderTimer) return;
+  const first = await adminApi('adminLastTap', { after: 0 });
+  if (!first.ok) return; // an older Pi
+  let after = first.tap ? first.tap.at : 0;
+  piReaderTimer = setInterval(async () => {
+    if (!state.adminMode || state.screen !== 'admin') {
+      clearInterval(piReaderTimer);
+      piReaderTimer = null;
+      adminApi('adminLastTap', { stop: true }); // taps on the Pi sign visitors out again
+      return;
+    }
+    const r = await adminApi('adminLastTap', { after });
+    if (r.ok && r.tap && r.tap.at > after) { after = r.tap.at; adminTap(r.tap.tag); }
+  }, 1000);
+}
 
 $('[data-add-pass]').addEventListener('click', async () => {
   const r = await adminApi('adminAddBadge', {});
@@ -1933,9 +1950,9 @@ const SETTING_ROWS = [
     return qs.length ? `${qs.length} question${qs.length > 1 ? 's' : ''}: ${qs.map((q) => q.label).join(', ')}` : 'No extra questions';
   }],
   ['hosts', 'Hosts', (s) => (s.hosts.length
-    ? `${s.hosts.length} ${s.hosts.length > 1 ? 'people' : 'person'}${MODE === 'cloud' && !CONFIG.BOX && s.notifyHosts && s.hosts.some((h) => h.email) ? ' · emailed when their visitor arrives' : ''}`
+    ? `${s.hosts.length} ${s.hosts.length > 1 ? 'people' : 'person'}${MODE === 'pi' && s.notifyHosts && s.hosts.some((h) => h.email) ? ' · emailed when their visitor arrives' : ''}`
     : 'Nobody listed: visitors type any name')],
-  ['touches', 'Photos, reasons, rules, records, end of day and languages', (s) => `Photos: ${{ all: 'every new visitor', declined: 'declined visitors only', off: 'off' }[s.photos]} · ${s.form.rules.length} rules · ${s.endOfDay ? `everyone signed out at ${timeLabel(s.endOfDay)}${MODE === 'cloud' && !CONFIG.BOX && s.dailySummary ? ', daily summary email' : ''}` : 'no automatic sign-out'} · ${s.languages.map((c) => LANGS[c]).join(', ')}`],
+  ['touches', 'Photos, reasons, rules, records, end of day and languages', (s) => `Photos: ${{ all: 'every new visitor', declined: 'declined visitors only', off: 'off' }[s.photos]} · ${s.form.rules.length} rules · ${s.endOfDay ? `everyone signed out at ${timeLabel(s.endOfDay)}${MODE === 'pi' && s.dailySummary ? ', daily summary email' : ''}` : 'no automatic sign-out'}${s.exportEmail.every !== 'off' ? ` · records emailed ${{ daily: 'every day', weekly: 'every week', monthly: 'every month' }[s.exportEmail.every]}` : ''} · ${s.languages.map((c) => LANGS[c]).join(', ')}`],
 ];
 
 function loadSettingsPane() {
@@ -1952,37 +1969,150 @@ function loadSettingsPane() {
   $('[data-connect-qr]').hidden = true;
   renderPlanCard();
   renderPhoneCard();
-  if (MODE === 'cloud' && CONFIG.BOX) {
-    info.textContent = `Every sign-in, photo and badge is kept on your Raspberry Pi or PC${state.lastPing?.sheetName ? ` ("${state.lastPing.sheetName}")` : ''}, which phones and this screen reach through your website. Keep it switched on and connected to the internet.`;
-    actions.innerHTML = '<button type="button" class="btn-secondary" data-connect-another>Connect another tablet</button>';
-    $('[data-connect-another]', actions)?.addEventListener('click', (e) => { const btn = e.currentTarget; confirmTap(btn, 'Tap again to show the private link', async () => {
+  renderPiCards();
+  if (MODE === 'pi') {
+    const name = state.lastPing?.sheetName;
+    info.textContent = `Every sign-in, photo and badge is kept on your Raspberry Pi${name ? ` ("${name}")` : ''}, shared by every tablet connected to it${CONFIG.BUILT_IN ? ' (built into this app)' : ''}. The admin screen works from any office computer too: open the same link there.`;
+    actions.innerHTML = '<button type="button" class="btn-secondary" data-connect-another>Connect another tablet or computer</button>';
+    $('[data-connect-another]', actions).addEventListener('click', (e) => { const btn = e.currentTarget; confirmTap(btn, 'Tap again to show the private link', async () => {
+      const office = state.lastPing?.office;
+      const link = `${office?.web || `${location.origin}${location.pathname}`}?api=${encodeURIComponent(office?.api || CONFIG.API_URL)}&key=${encodeURIComponent(CONFIG.KIOSK_KEY)}`;
       secret.hidden = false;
-      secret.innerHTML = `Open this link on the other tablet or computer: it connects to the same Raspberry Pi or PC.<br><code>${esc(location.origin + location.pathname)}?api=${esc(encodeURIComponent(CONFIG.API_URL))}&amp;key=${esc(encodeURIComponent(CONFIG.KIOSK_KEY))}</code>`;
-    }); });
-  } else if (MODE === 'cloud') {
-    info.textContent = `Every sign-in goes to your Google Sheet${CONFIG.BUILT_IN ? ' (built into this app)' : ''}. Visitor photos are in your Google Drive.`
-      + (state.oldBackend ? ' Your Apps Script code is out of date: copy the latest script into it and deploy a new version.' : '');
-    actions.innerHTML = `${CONFIG.BUILT_IN ? '' : '<button type="button" class="btn-secondary" data-connect-another>Connect another tablet</button>'}
-      <button type="button" class="btn-secondary" data-copy-latest>Copy the latest Apps Script code</button>`;
-    $('[data-connect-another]', actions)?.addEventListener('click', (e) => { const btn = e.currentTarget; confirmTap(btn, 'Tap again to show the private link', async () => {
-      const link = `${location.origin}${location.pathname}?api=${encodeURIComponent(CONFIG.API_URL)}&key=${encodeURIComponent(CONFIG.KIOSK_KEY)}`;
-      secret.hidden = false;
-      secret.innerHTML = `Scan this code with the other tablet's camera, or open the link on it once. It connects to the same sheet and settings. Keep it private: it works like a password.<br><code>${esc(link)}</code>`;
+      secret.innerHTML = `On another tablet, choose "On a Raspberry Pi" in setup and scan this code. On an office computer, open the link in a browser for the admin screen. Keep it private: it works like a password.<br><code>${esc(link)}</code>`;
       const qr = $('[data-connect-qr]');
       qr.hidden = false;
-      qr.innerHTML = `${await qrSvg(link, { size: 200, label: 'Link to connect another tablet' })}<span class="small">Android: open the camera app and point it at the code, then open the link in the kiosk's browser. With the Android app, build it with the connection instead (android/README.md).</span>`;
+      qr.innerHTML = await qrSvg(link, { size: 200, label: 'Link to connect another tablet' });
       btn.disabled = false;
     }); });
-    $('[data-copy-latest]', actions).addEventListener('click', async () => {
-      const { BACKEND_CODE } = await import('./backend-code.js');
-      try { await navigator.clipboard.writeText(BACKEND_CODE); toast('Copied. Paste it over the code in Apps Script, then deploy a new version.'); } catch { toast("Copying isn't allowed here. Use apps-script/Code.gs from the project instead."); }
-    });
   } else {
     info.textContent = DEMO ? 'Demo mode: sample data, kept only in this browser.'
-      : 'Records and photos are kept privately on this tablet. To switch to Google Sheets, choose "Start over" and pick Google Sheets (records already on this tablet stay here).';
+      : 'Records and photos are kept privately on this tablet. To share one log between tablets, use a Raspberry Pi: choose "Start over" and pick "On a Raspberry Pi" (records already on this tablet stay here).';
     actions.innerHTML = '';
   }
 }
+
+// ------------------------------------------------------------------ the Raspberry Pi: email and backups
+
+const field = (name) => $(`input[name="${name}"]`);
+
+/** Admin → Settings → Email and Backups: only with a Raspberry Pi, which sends the emails and makes the backups. */
+async function renderPiCards() {
+  $('[data-mail-card]').hidden = MODE !== 'pi';
+  $('[data-backup-card]').hidden = MODE !== 'pi';
+  if (MODE !== 'pi') return;
+  const [m, b] = await Promise.all([adminApi('adminMailGet'), adminApi('adminBackupGet')]);
+  if (m.ok) renderMail(m.mail);
+  else $('[data-mail-text]').textContent = errorText(m);
+  if (b.ok) renderBackup(b.backup);
+  else $('[data-backup-text]').textContent = errorText(b);
+}
+
+function renderMail(mail) {
+  state.mail = mail;
+  field('mail-address').value = mail.address;
+  field('mail-password').value = '';
+  field('mail-password').placeholder = mail.hasPassword ? 'Saved: type a new one to change it' : 'The app password';
+  field('mail-host').value = mail.host;
+  field('mail-port').value = mail.port || '';
+  const text = $('[data-mail-text]');
+  const waiting = mail.waiting ? ` ${mail.waiting} email${mail.waiting > 1 ? 's' : ''} waiting to go.` : '';
+  text.textContent = !mail.configured
+    ? "The Raspberry Pi sends the host emails, staff alerts, the daily summary and the visitor records from your business's email account. Enter its address and an app password: Gmail, Outlook, iCloud and Yahoo make one in the account's security settings (see the guide). It's kept only on the Pi."
+    : mail.lastError ? `Sending from ${mail.address}. Problem: ${mail.lastError}${waiting}`
+      : `Sending from ${mail.address}.${mail.lastSent ? ` Last email sent ${new Date(mail.lastSent).toLocaleString()}.` : ''}${waiting}`;
+  text.classList.toggle('problem', !!(mail.configured && mail.lastError));
+  $('[data-mail-test]').disabled = !mail.configured;
+}
+
+$('[data-mail-save]').addEventListener('click', async () => {
+  kb.close();
+  const err = $('[data-mail-error]');
+  err.textContent = '';
+  const r = await adminApi('adminMailSave', {
+    address: field('mail-address').value.trim(), password: field('mail-password').value,
+    host: field('mail-host').value.trim(), port: Number(field('mail-port').value) || 0,
+  });
+  if (!r.ok) { err.textContent = errorText(r); if (r.error === 'mail_server') $('[data-mail-server]').open = true; return; }
+  renderMail(r.mail);
+  toast(r.mail.configured ? 'Saved. Send a test email to check it works.' : 'Email is switched off.');
+});
+
+$('[data-mail-test]').addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  const err = $('[data-mail-error]');
+  err.textContent = '';
+  btn.disabled = true;
+  toast('Sending a test email…');
+  const r = await adminApi('adminMailTest', {});
+  btn.disabled = false;
+  if (r.ok) { renderMail(r.mail); toast(`Test email sent to ${state.mail.address}. Check its inbox.`, 6000); return; }
+  err.textContent = r.message || errorText(r);
+  const m = await adminApi('adminMailGet');
+  if (m.ok) renderMail(m.mail);
+});
+
+/** The backup choices being edited (saved with Save or Back up now). */
+let backupDraft = { usb: false, share: false };
+function renderBackup(b) {
+  state.backup = b;
+  backupDraft = { usb: b.usb, share: b.share.on };
+  field('backup-path').value = b.share.path;
+  field('backup-user').value = b.share.user;
+  field('backup-password').value = '';
+  field('backup-password').placeholder = b.share.hasPassword ? 'Saved: type a new one to change it' : '';
+  renderBackupToggles();
+  const st = b.status;
+  const when = st ? new Date(st.at).toLocaleString() : '';
+  let text;
+  if (!b.usb && !b.share.on) text = "Back up the Raspberry Pi's records every night: to a USB stick plugged into it, to a shared folder on an office computer or network storage, or both. The last 30 are kept, without the email password.";
+  else if (!st || st.off) text = 'Every night at 2:30 AM. No backup yet: tap Back up now to check it works.';
+  else if (st.ok) text = `Every night at 2:30 AM. Last backup ${when}: ${st.places.map((p) => `on the ${p.where}`).join(' and ')}.`;
+  else text = `Every night at 2:30 AM. The last backup (${when}) had a problem: ${st.places.filter((p) => !p.ok).map((p) => p.error).join(' ')}`;
+  if (b.pending) text += ' Backing up now…';
+  const el = $('[data-backup-text]');
+  el.textContent = text;
+  el.classList.toggle('problem', !!(st && !st.ok && !st.off && (b.usb || b.share.on)));
+}
+function renderBackupToggles() {
+  $('[data-backup-usb]').setAttribute('aria-checked', String(backupDraft.usb));
+  $('[data-backup-share]').setAttribute('aria-checked', String(backupDraft.share));
+  $('[data-backup-share-fields]').hidden = !backupDraft.share;
+}
+$('[data-backup-usb]').addEventListener('click', () => { backupDraft.usb = !backupDraft.usb; renderBackupToggles(); });
+$('[data-backup-share]').addEventListener('click', () => { backupDraft.share = !backupDraft.share; renderBackupToggles(); });
+
+async function saveBackup() {
+  kb.close();
+  const err = $('[data-backup-error]');
+  err.textContent = '';
+  const r = await adminApi('adminBackupSave', {
+    usb: backupDraft.usb,
+    share: { on: backupDraft.share, path: field('backup-path').value.trim(), user: field('backup-user').value.trim(), password: field('backup-password').value },
+  });
+  if (!r.ok) { err.textContent = errorText(r); return null; }
+  renderBackup(r.backup);
+  return r.backup;
+}
+$('[data-backup-save]').addEventListener('click', async () => { if (await saveBackup()) toast('Saved.'); });
+$('[data-backup-now]').addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  const b = await saveBackup();
+  if (!b) return;
+  if (!b.usb && !b.share.on) { $('[data-backup-error]').textContent = 'Choose a USB stick, a shared folder, or both.'; return; }
+  const r = await adminApi('adminBackupNow', {});
+  if (!r.ok) { $('[data-backup-error]').textContent = errorText(r); return; }
+  renderBackup(r.backup);
+  btn.disabled = true;
+  // The Pi backs up in the background: show the result when it's done.
+  const end = Date.now() + 3 * 60 * 1000;
+  while (Date.now() < end && state.screen === 'admin') {
+    await sleep(3000);
+    const g = await adminApi('adminBackupGet');
+    if (!g.ok) break;
+    if (!g.backup.pending) { renderBackup(g.backup); toast(g.backup.status?.ok ? 'Backed up.' : 'The backup had a problem: see Backups.'); break; }
+  }
+  btn.disabled = false;
+});
 
 // ------------------------------------------------------------------ diagnostics
 
@@ -2000,14 +2130,13 @@ async function renderDiagnostics() {
   const rows = [];
   const add = (k, v, warn = false) => rows.push(`<dt>${esc(k)}</dt><dd class="${warn ? 'warn' : ''}">${esc(v)}</dd>`);
   add('App version', `${APP_VERSION}${Kiosk ? ' · Android app' : ' · browser'}`);
-  if (MODE === 'cloud') {
+  if (MODE === 'pi') {
     await refreshAttention();
     const p = state.lastPing;
-    const where = CONFIG.BOX ? 'Raspberry Pi or PC' : 'Google Sheets';
-    add('Records', p?.sheetName ? `${where}: "${p.sheetName}"` : where);
-    add('Connection', p && Date.now() - p.at < 60000 ? `Connected · checked ${ago(p.at)}` : `Can't reach the ${CONFIG.BOX ? 'Raspberry Pi or PC (is it on, and online?)' : 'Google Sheet'} right now`, !(p && Date.now() - p.at < 60000));
+    add('Records', p?.sheetName ? `Raspberry Pi: "${p.sheetName}"` : 'Raspberry Pi');
+    add('Connection', p && Date.now() - p.at < 60000 ? `Connected · checked ${ago(p.at)}` : "Can't reach the Raspberry Pi right now (is it on, and on the office network?)", !(p && Date.now() - p.at < 60000));
     const v = p?.version || 1;
-    add(CONFIG.BOX ? 'Server version' : 'Apps Script version', v < BACKEND_VERSION ? `${v} · update needed (copy the latest code, deploy a new version)` : `${v} · up to date`, v < BACKEND_VERSION);
+    add('Raspberry Pi version', v < BACKEND_VERSION ? `${v} · update needed (install the latest Visitor Sign-In on the Pi)` : `${v} · up to date`, v < BACKEND_VERSION);
     const waiting = pendingCount();
     add('Waiting to send', waiting ? `${waiting} item${waiting > 1 ? 's' : ''} (sent automatically when the connection is back)` : 'Nothing', waiting > 10);
   } else {
@@ -2016,66 +2145,19 @@ async function renderDiagnostics() {
   try {
     const est = await navigator.storage?.estimate?.();
     const kept = await navigator.storage?.persisted?.();
-    if (est) add('Storage', `${mb(est.usage || 0)} used of ${mb(est.quota || 0)}${MODE === 'cloud' ? '' : kept ? ' · kept permanently' : ' · the browser may clear it if space runs low'}`, MODE !== 'cloud' && !kept && !Kiosk);
+    if (est) add('Storage', `${mb(est.usage || 0)} used of ${mb(est.quota || 0)}${MODE === 'pi' ? '' : kept ? ' · kept permanently' : ' · the browser may clear it if space runs low'}`, MODE !== 'pi' && !kept && !Kiosk);
   } catch { /* not available */ }
   add('Badge reader', !settings().badges ? 'Not used' : state.lastTapAt ? `Last card read ${ago(state.lastTapAt)}` : 'No card read since the kiosk started. Tap one now: it says which badge it is.');
   let cam = 'Not checked';
   try { cam = (await navigator.permissions.query({ name: 'camera' })).state; } catch { /* not supported */ }
   add('Camera', settings().photos === 'off' && !quickOn() ? 'Not used' : { granted: 'Allowed', denied: 'Blocked: allow the camera for this site or app', prompt: 'Will ask the first time a visitor takes a photo' }[cam] || cam, cam === 'denied');
   add('Quick entry', quickOn() ? (face.modelsLoaded ? 'Face recognition ready' : 'Face recognition loading…') : 'Off');
-  add('Offline start-up', Kiosk ? 'Built into the app' : navigator.serviceWorker?.controller ? 'Ready: the kiosk opens even without Wi-Fi' : 'Not active (needs an HTTPS address)', !Kiosk && !navigator.serviceWorker?.controller);
   add('Screen', `${innerWidth} × ${innerHeight}${document.documentElement.classList.contains('lite') ? ' · light effects for this tablet' : ''}`);
   if (PAYWALL.enabled) add('License', `${planLine()} · tablet ${tabletCode()}`, ['paused', 'grace'].includes(entitlement().status));
   box.innerHTML = rows.join('');
-  checkForUpdate();
 }
 $('[data-diag-refresh]').addEventListener('click', renderDiagnostics);
 $('[data-run-checks]').addEventListener('click', () => openSetup({ edit: 'device', token: state.adminToken }));
-
-// ------------------------------------------------------------------ updates
-
-let latest = null;
-const newer = (a, b) => {
-  const pa = String(a).replace(/^v/, '').split('.').map(Number), pb = String(b).split('.').map(Number);
-  for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
-  return false;
-};
-/** The newest version from the website (latest.json), in the shape of a GitHub release; null if unavailable. */
-async function siteRelease() {
-  if (!CONFIG.SITE_URL) return null;
-  try {
-    const res = await fetch(`${CONFIG.SITE_URL.replace(/\/?$/, '/')}latest.json`, { cache: 'no-store' });
-    if (!res.ok) return null;
-    const l = await res.json();
-    if (!l?.version) return null;
-    // The Android app updates to the newest app on the website; a browser kiosk to the newest kiosk.
-    const version = Kiosk ? (l.apk ? l.apk.version || l.version : '0') : l.version;
-    return { tag_name: `v${version}`, html_url: l.page || CONFIG.SITE_URL, assets: l.apk ? [{ name: l.apk.name, size: l.apk.size, browser_download_url: l.apk.url }] : [] };
-  } catch { return null; }
-}
-/** Asks the website (or GitHub) for the newest version, once per session, and offers it in Diagnostics. */
-async function checkForUpdate() {
-  const box = $('[data-update-box]');
-  if (!CONFIG.SITE_URL && !CONFIG.UPDATES_FROM) return;
-  if (!latest) latest = await siteRelease();
-  if (!latest && CONFIG.UPDATES_FROM) {
-    try {
-      const res = await fetch(`https://api.github.com/repos/${CONFIG.UPDATES_FROM}/releases/latest`, { cache: 'no-store' });
-      if (!res.ok) return;
-      latest = await res.json();
-    } catch { return; }
-  }
-  if (!latest) return;
-  if (!latest?.tag_name || !newer(latest.tag_name, APP_VERSION)) { box.hidden = true; return; }
-  const version = latest.tag_name.replace(/^v/, '');
-  const apk = (latest.assets || []).find((a) => /\.apk$/i.test(a.name));
-  const url = Kiosk && apk ? apk.browser_download_url : latest.html_url;
-  box.hidden = false;
-  box.innerHTML = `${await qrSvg(url, { size: 120, label: 'Link to the new version' })}<div><strong>Version ${esc(version)} is available.</strong><br>${Kiosk
-    ? 'Scan the code (or open the link) on this tablet to download the new app, then install it over this one. Your settings stay.'
-    : 'This kiosk picks it up by itself the next time it loads (it reloads every night).'}<br><code>${esc(url)}</code>${Kiosk ? '' : '<br><button type="button" class="btn-secondary" data-reload-now>Load it now</button>'}</div>`;
-  $('[data-reload-now]', box)?.addEventListener('click', () => location.reload());
-}
 
 // ------------------------------------------------------------------ phone sign-in (a QR code by the door)
 
@@ -2084,18 +2166,11 @@ const newPointCode = () => {
   const c = [...crypto.getRandomValues(new Uint8Array(8))].map((x) => POINT_ALPHABET[x % 32]).join('');
   return `${c.slice(0, 4)}-${c.slice(4)}`;
 };
-/** Where this kiosk is on the web, for the QR code: PUBLIC_URL, the address it's open at, or (the Android app) the website's kiosk. */
-function kioskWebAddress() {
-  if (CONFIG.PUBLIC_URL) return CONFIG.PUBLIC_URL.replace(/\/?$/, '/');
-  if (Kiosk || !/^https?:$/.test(location.protocol)) return CONFIG.SITE_URL ? `${CONFIG.SITE_URL.replace(/\/?$/, '/')}web/` : '';
-  return `${location.origin}${location.pathname.replace(/[^/]*$/, '')}`;
-}
-// A Raspberry Pi or PC on the local Wi-Fi says where phones find it (its own address, not "localhost").
-const boxOnWifi = () => CONFIG.BOX && /^http:/.test(CONFIG.API_URL) && !!state.lastPing?.web;
-const phoneWeb = () => (boxOnWifi() ? state.lastPing.web : kioskWebAddress());
-const phoneApi = () => (boxOnWifi() ? state.lastPing.api : CONFIG.API_URL);
-/** Phones reach this sign-in over the local Wi-Fi only (an http address): visitors must join it first. */
-const phoneOnWifi = () => /^http:/.test(phoneApi());
+// The Raspberry Pi says where phones find it: its visitor Wi-Fi, or its address on the office network.
+const phoneWeb = () => state.lastPing?.phones?.web || '';
+const phoneApi = () => state.lastPing?.phones?.api || CONFIG.API_URL;
+/** The Raspberry Pi runs its own visitor Wi-Fi (the name, or ''). */
+const piWifi = () => state.lastPing?.hotspot || '';
 const phoneLink = (key) => `${phoneWeb()}?visit=${encodeURIComponent(key)}&api=${encodeURIComponent(phoneApi())}`;
 /** The QR code that joins a Wi-Fi network (the format phone cameras understand). */
 const wifiCode = (name, password) => {
@@ -2103,10 +2178,10 @@ const wifiCode = (name, password) => {
   return password ? `WIFI:T:WPA;S:${q(name)};P:${q(password)};;` : `WIFI:T:nopass;S:${q(name)};;`;
 };
 
-/** Admin → Settings → Phone sign-in: switch it on, the QR code and poster, a new code, off. Google Sheets only. */
+/** Admin → Settings → Phone sign-in: switch it on, the QR code and poster, a new code, off. With a Raspberry Pi. */
 async function renderPhoneCard() {
   const card = $('[data-phone-card]');
-  card.hidden = MODE !== 'cloud';
+  card.hidden = MODE !== 'pi';
   if (card.hidden) return;
   const text = $('[data-phone-text]'), qr = $('[data-phone-qr]'), actions = $('[data-phone-actions]');
   const res = await adminApi('adminPhoneLink', { peek: true });
@@ -2114,7 +2189,7 @@ async function renderPhoneCard() {
   $('[data-phone-license]').hidden = true;
   if (!res.ok) { text.textContent = errorText(res); actions.innerHTML = ''; return; }
   if (!res.key) {
-    text.textContent = `No tablet by the door? Put up a QR code: visitors scan it and sign in on their own phone, with the same questions, rules and photo, and the sign-ins go to ${CONFIG.BOX ? 'your Raspberry Pi or PC' : 'your Google Sheet'}. `
+    text.textContent = `No tablet by the door? Put up a QR code: visitors scan it and sign in on their own phone, with the same questions and rules, and the sign-ins go to your Raspberry Pi. `
       + 'Phones can only sign visitors in and out: they never see other visitors, your staff list or anything on this admin screen.';
     actions.innerHTML = '<button type="button" class="btn-primary" data-phone-on>Switch on phone sign-in</button>';
     $('[data-phone-on]', actions).addEventListener('click', () => phoneLinkAction({}));
@@ -2134,9 +2209,10 @@ async function renderPhoneCard() {
   }
   const web = phoneWeb();
   text.textContent = `Phone sign-in is on${PAYWALL.enabled ? ` · QR code ${s.phone.code} · ${licensed}` : ''}. `
-    + (phoneOnWifi() ? 'Visitors need to be on your Wi-Fi to use it: add the Wi-Fi below, and the poster shows a second code that connects them. ' : '')
-    + (web ? 'Print the poster and put it by the door. Visitors who sign in on their phone sign out on it, or at the front desk.'
-      : "To make its QR code, open this admin screen in the browser kiosk, or set the kiosk's web address (PUBLIC_URL in web/config.js).");
+    + (piWifi() ? `Visitors join the Raspberry Pi's own Wi-Fi, "${piWifi()}", and the sign-in opens by itself. The poster's first code joins it. `
+      : 'Visitors need to be on the Wi-Fi below to use it: the poster shows a second code that connects them. ')
+    + (web ? 'Print the poster and put it by the door. Visitors who sign in on their phone sign out on it, by tapping their pass on the Pi\'s reader, or at the front desk.'
+      : 'Waiting for the Raspberry Pi to say where phones find it…');
   actions.innerHTML = `${web ? '<button type="button" class="btn-primary" data-phone-poster>Print the poster</button>' : ''}
     <button type="button" class="btn-secondary" data-phone-change>Change the QR code</button>
     <button type="button" class="btn-ghost" data-phone-off>Switch off</button>`;
@@ -2146,18 +2222,24 @@ async function renderPhoneCard() {
     qr.innerHTML = `${await qrSvg(link, { size: 170, label: 'Phone sign-in link' })}<code>${esc(link)}</code>`;
     $('[data-phone-poster]', actions).addEventListener('click', () => openPoster(link));
   }
-  if (phoneOnWifi()) {
+  {
+    // The Raspberry Pi's own visitor Wi-Fi (open, named here), or the building's guest Wi-Fi for the poster.
+    const own = !!piWifi();
     const wifi = document.createElement('div');
     wifi.className = 'phone-wifi';
-    wifi.innerHTML = `<label class="field"><span>Wi-Fi name (for visitors)</span><input readonly inputmode="none" name="wifi-name" maxlength="32" autocomplete="off" value="${esc(s.phone.wifiName)}"></label>
-      <label class="field"><span>Wi-Fi password</span><input readonly inputmode="none" name="wifi-password" maxlength="63" autocomplete="off" value="${esc(s.phone.wifiPassword)}" placeholder="None"></label>
+    wifi.innerHTML = `<label class="field"><span>${own ? "Visitor Wi-Fi name (the Pi's own, open network)" : 'Wi-Fi name (for visitors)'}</span><input readonly inputmode="none" name="wifi-name" maxlength="32" autocomplete="off" value="${esc(own ? piWifi() : s.phone.wifiName)}"></label>
+      ${own ? '' : `<label class="field"><span>Wi-Fi password</span><input readonly inputmode="none" name="wifi-password" maxlength="63" autocomplete="off" value="${esc(s.phone.wifiPassword)}" placeholder="None"></label>`}
       <button type="button" class="btn-secondary" data-wifi-save>Save the Wi-Fi</button>`;
     actions.append(wifi);
     $('[data-wifi-save]', wifi).addEventListener('click', async () => {
       kb.close();
-      const next = { ...settings(), phone: { ...settings().phone, wifiName: $('input[name="wifi-name"]', wifi).value.trim(), wifiPassword: $('input[name="wifi-password"]', wifi).value } };
+      const name = $('input[name="wifi-name"]', wifi).value.trim();
+      if (own && !name) { toast('Give the visitor Wi-Fi a name.'); return; }
+      const next = { ...settings(), phone: { ...settings().phone, wifiName: name, wifiPassword: own ? '' : $('input[name="wifi-password"]', wifi).value } };
       const res = await saveSettingsAsAdmin(next);
-      toast(res.ok ? (next.phone.wifiName ? 'Wi-Fi saved: the poster shows how to join it.' : 'Wi-Fi removed from the poster.') : errorText(res));
+      if (res.ok && own) state.lastPing = { ...state.lastPing, hotspot: name };
+      toast(res.ok ? (own ? `The visitor Wi-Fi is now "${name}". Print the poster again.` : next.phone.wifiName ? 'Wi-Fi saved: the poster shows how to join it.' : 'Wi-Fi removed from the poster.') : errorText(res));
+      if (res.ok) renderPhoneCard();
     });
   }
   $('[data-phone-change]', actions).addEventListener('click', (e) => confirmTap(e.currentTarget, 'Tap again: printed posters stop working', () => phoneLinkAction({ change: true })));
@@ -2183,7 +2265,7 @@ async function saveSettingsAsAdmin(next) {
   const toSave = JSON.parse(JSON.stringify(next));
   toSave.org.logo = '';
   const res = await adminApi('adminSaveSettings', { settings: toSave });
-  if (res.ok) useSettings(next, { cache: MODE === 'cloud' });
+  if (res.ok) useSettings(next, { cache: MODE === 'pi' });
   return res;
 }
 
@@ -2205,8 +2287,9 @@ $('[data-phone-license-apply]').addEventListener('click', async () => {
 let posterLink = '';
 async function openPoster(link) {
   posterLink = link;
-  const { wifiName, wifiPassword } = settings().phone;
-  const wifi = phoneOnWifi() && wifiName;
+  const wifiName = piWifi() || settings().phone.wifiName;
+  const wifiPassword = piWifi() ? '' : settings().phone.wifiPassword;
+  const wifi = wifiName;
   $('[data-poster]').classList.toggle('with-wifi', !!wifi);
   $('[data-poster-wifi]').hidden = !wifi;
   if (wifi) {
@@ -2238,9 +2321,11 @@ async function posterSvg(link) {
   const qrData = dataUrl(qr);
   const logo = logoFor(s);
   const text = (y, size, value, color = '#0d1b2a', weight = 400, x = 425) => `<text x="${x}" y="${y}" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="${size}" font-weight="${weight}" fill="${color}">${esc(value)}</text>`;
-  if (phoneOnWifi() && s.phone.wifiName) {
+  const wifiName = piWifi() || s.phone.wifiName;
+  const wifiPassword = piWifi() ? '' : s.phone.wifiPassword;
+  if (wifiName) {
     // Two codes: join the Wi-Fi, then sign in.
-    const wifiData = dataUrl(await qrSvg(wifiCode(s.phone.wifiName, s.phone.wifiPassword), { size: 340, label: 'Join the Wi-Fi' }));
+    const wifiData = dataUrl(await qrSvg(wifiCode(wifiName, wifiPassword), { size: 340, label: 'Join the Wi-Fi' }));
     return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="850" height="1100" viewBox="0 0 850 1100">
   <rect width="850" height="1100" fill="#ffffff"/>
   <image href="${logo}" xlink:href="${logo}" x="225" y="60" width="400" height="120" preserveAspectRatio="xMidYMid meet"/>
@@ -2248,8 +2333,8 @@ async function posterSvg(link) {
   ${text(305, 30, s.org.name, '#4a5a6b')}
   ${text(390, 30, '1. Join the Wi-Fi', '#0d1b2a', 700, 220)}
   <image href="${wifiData}" xlink:href="${wifiData}" x="60" y="420" width="320" height="320"/>
-  ${text(780, 24, s.phone.wifiName, '#0d1b2a', 700, 220)}
-  ${s.phone.wifiPassword ? text(815, 22, `Password: ${s.phone.wifiPassword}`, '#4a5a6b', 400, 220) : ''}
+  ${text(780, 24, wifiName, '#0d1b2a', 700, 220)}
+  ${wifiPassword ? text(815, 22, `Password: ${wifiPassword}`, '#4a5a6b', 400, 220) : ''}
   ${text(390, 30, '2. Scan to sign in', '#0d1b2a', 700, 630)}
   <image href="${qrData}" xlink:href="${qrData}" x="470" y="420" width="320" height="320"/>
   ${text(950, 28, "Open your phone's camera and point it at each code.")}
@@ -2278,7 +2363,6 @@ function planLine() {
   if (e.status === 'grace') return `Renewal overdue: the license ended on ${e.license.expires}. New sign-ins pause on ${e.until}`;
   if (e.status === 'trial') return `Trial: ${plural(e.daysLeft, 'day')} left`;
   if (e.status === 'paused') {
-    if (e.reason === 'off') return 'Switched off by the seller: new sign-ins are paused';
     if (e.reason === 'lapsed') return `The license ended on ${e.license.expires}: new sign-ins are paused`;
     return 'The trial has ended: new sign-ins are paused';
   }
@@ -2302,9 +2386,9 @@ function sellerLine() {
   return bits.length ? `Contact ${bits.join(' · ')}` : '';
 }
 
-// The license may have changed (a key added, settings imported): read the status file and work it out again.
+// The license may have changed (a key added, settings imported): work it out again.
 document.addEventListener('kiosk-license-changed', () => {
-  checkStatus().then(() => {
+  refreshPlan().then(() => {
     applySettings();
     renderPaused();
     if (state.screen === 'admin') renderPlanCard();
@@ -2413,20 +2497,26 @@ $('[data-license-paste]').addEventListener('click', async () => {
     if (text) $('input[name="license"]').value = text;
   } catch { $('[data-upgrade-error]').textContent = "Pasting isn't allowed here. Type the key, scan its QR code, or open the license link on this tablet."; }
 });
+/** Shows the camera in the video element until it sees a QR code that matches; returns it (null if stopped). */
+async function scanQr(video, match) {
+  scanStop?.();
+  const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+  await face.startCamera(video);
+  video.hidden = false;
+  let on = true;
+  scanStop = () => { on = false; video.hidden = true; face.stopCamera(); scanStop = null; };
+  while (on) {
+    const codes = await detector.detect(video).catch(() => []);
+    const hit = codes.map((c) => c.rawValue).find(match);
+    if (hit) { scanStop?.(); return hit; }
+    await sleep(300);
+  }
+  return null;
+}
 $('[data-license-scan]').addEventListener('click', async () => {
-  const video = $('[data-video="license"]');
   try {
-    const detector = new window.BarcodeDetector({ formats: ['qr_code'] });
-    await face.startCamera(video);
-    video.hidden = false;
-    let on = true;
-    scanStop = () => { on = false; video.hidden = true; face.stopCamera(); scanStop = null; };
-    while (on) {
-      const codes = await detector.detect(video).catch(() => []);
-      const hit = codes.map((c) => c.rawValue).find((v) => /VSI1\./.test(v));
-      if (hit) { $('input[name="license"]').value = /VSI1\.[\w.-]+/.exec(hit)[0]; scanStop?.(); break; }
-      await sleep(300);
-    }
+    const hit = await scanQr($('[data-video="license"]'), (v) => /VSI1\./.test(v));
+    if (hit) $('input[name="license"]').value = /VSI1\.[\w.-]+/.exec(hit)[0];
   } catch { $('[data-upgrade-error]').textContent = "The camera couldn't scan here. Type or paste the key instead."; scanStop?.(); }
 });
 $('[data-upgrade-apply]').addEventListener('click', () => applyLicense($('input[name="license"]').value));
@@ -2444,7 +2534,6 @@ async function applyLicense(key) {
   closeUpgrade();
   if (state.screen === 'admin') loadSettingsPane();
   toast(`License added: ${info.customer || 'this business'}${info.expires ? `, paid until ${info.expires}` : ''}.`, 6000);
-  checkStatus().then(renderPaused);
   return true;
 }
 
@@ -2461,7 +2550,7 @@ $('[data-start-over]').addEventListener('click', (e) => confirmTap(e.currentTarg
   const { forgetLocal } = await import('./settings.js');
   const { eraseTablet } = await import('./api.js');
   const { forgetConnection } = await import('../config.js');
-  if (MODE !== 'cloud') await eraseTablet();
+  if (MODE !== 'pi') await eraseTablet();
   forgetLocal();
   if (!CONFIG.BUILT_IN) forgetConnection();
   location.replace(location.pathname);
@@ -2518,7 +2607,6 @@ setInterval(() => {
   const h = new Date().getHours();
   const quiet = state.screen === 'welcome' && Date.now() - state.lastTouch > 60 * 1000 && $('[data-overlay="signout"]').hidden;
   if (h === CONFIG.NIGHTLY_RELOAD_HOUR && quiet && Date.now() - loadedAt > 2 * 3600 * 1000) location.reload();
-  if (state.updateReady && quiet) location.reload();
 }, 15 * 1000);
 setInterval(() => { if (state.screen === 'welcome') { refreshFaceIndex(); refreshCloudSettings(); } }, 5 * 60 * 1000);
 setInterval(() => { if (state.screen === 'welcome') refreshAttention(); }, 2 * 60 * 1000);
@@ -2556,6 +2644,98 @@ async function endOfDayCheck() {
   }
 }
 if (!PHONE) setInterval(endOfDayCheck, 60 * 1000);
+
+// ------------------------------------------------------------------ every so often: email the visitor records
+//
+// With the records kept on this tablet (no Raspberry Pi), the
+// welcome screen asks staff, as often as Finishing touches says, whether to
+// email the visits since the last time as a spreadsheet, from the email
+// account signed in on this device. "Yes" needs the admin PIN: otherwise a
+// visitor could send everyone's records to themselves.
+
+const EXPORT_KEY = 'kiosk-export-email';
+const EXPORT_PERIOD = { daily: 86400000, weekly: 7 * 86400000, monthly: 30 * 86400000 };
+const EXPORT_SNOOZE = 15 * 60 * 1000;
+function exportState() { try { return JSON.parse(localStorage.getItem(EXPORT_KEY)) || {}; } catch { return {}; } }
+function saveExportState(x) { try { localStorage.setItem(EXPORT_KEY, JSON.stringify({ ...exportState(), ...x })); } catch { /* private mode */ } }
+/** This tablet keeps its own records, so staff are asked to email them (a Raspberry Pi sends them by itself). */
+const askToEmail = () => MODE === 'local' || MODE === 'demo';
+const exportTo = () => settings().exportEmail.to.split(/[\s,;]+/).filter(Boolean);
+
+/** Shows the question when it's due: on the welcome screen, with nothing else open. */
+function exportCheck(now = Date.now()) {
+  const s = settings();
+  if (PHONE || !s.setupComplete || !askToEmail() || s.exportEmail.every === 'off' || !exportTo().length) return;
+  if (state.screen !== 'welcome' || $$('.overlay').some((o) => !o.hidden)) return;
+  const st = exportState();
+  // The first time it's switched on, the first question comes one period later.
+  if (!st.answered) { saveExportState({ answered: now }); return; }
+  if (now < st.answered + EXPORT_PERIOD[s.exportEmail.every] || now < (st.snoozeUntil || 0)) return;
+  const since = st.since ? `since ${new Date(st.since).toLocaleDateString()}` : 'so far';
+  $('[data-export-text]').textContent = `Send the visits ${since} to ${exportTo().join(', ')} as a spreadsheet, from the email account on this ${Kiosk ? 'tablet' : 'device'}?`;
+  $('[data-export-ask]').hidden = false;
+  $('[data-export-done]').hidden = true;
+  $('[data-overlay="export"]').hidden = false;
+}
+if (!PHONE) setInterval(() => exportCheck(), 60 * 1000);
+document.addEventListener('kiosk-export-check', () => exportCheck());
+
+$('[data-export-later]').addEventListener('click', () => {
+  saveExportState({ snoozeUntil: Date.now() + EXPORT_SNOOZE });
+  $('[data-overlay="export"]').hidden = true;
+  toast('OK, asking again in 15 minutes.');
+});
+$('[data-export-no]').addEventListener('click', () => {
+  saveExportState({ answered: Date.now(), snoozeUntil: 0 });
+  $('[data-overlay="export"]').hidden = true;
+});
+$('[data-export-yes]').addEventListener('click', () => {
+  // If the PIN isn't entered, it asks again in 15 minutes.
+  saveExportState({ snoozeUntil: Date.now() + EXPORT_SNOOZE });
+  $('[data-overlay="export"]').hidden = true;
+  openPin({ title: 'Email the records', hint: 'Enter the admin PIN to send the visitor records', onSuccess: (token) => emailRecords(token) });
+});
+$('[data-export-close]').addEventListener('click', () => { $('[data-overlay="export"]').hidden = true; });
+
+/** The visits since the last time, as a spreadsheet, in an email to the recipients. */
+async function emailRecords(token) {
+  const s = settings();
+  const st = exportState();
+  const since = st.since ? new Date(st.since).getTime() : 0;
+  const days = since ? Math.min(3650, Math.ceil((Date.now() - since) / 86400000) + 1) : 3650;
+  busy(true, 'Preparing the records…');
+  const res = await api('adminHistory', { token, days });
+  busy(false);
+  if (!res.ok) { toast(errorText(res)); return; }
+  const visits = res.visits.filter((v) => new Date(v.signedIn).getTime() >= since).reverse();
+  const from = since ? new Date(since).toLocaleDateString() : '';
+  if (!visits.length) {
+    saveExportState({ answered: Date.now(), snoozeUntil: 0 });
+    toast(`No visits${from ? ` since ${from}` : ''}: nothing to send this time.`, 5000);
+    return;
+  }
+  const name = `visits-${dateStamp()}.csv`;
+  const subject = `Visitor records: ${s.org.name || 'Visitor Sign-In'}${from ? `, ${from} to ${new Date().toLocaleDateString()}` : `, to ${new Date().toLocaleDateString()}`}`;
+  const body = `${plural(visits.length, 'visit')}${from ? ` since ${from}` : ''}, from Visitor Sign-In. The spreadsheet (${name}) opens in Excel or any spreadsheet app.`;
+  let out;
+  try {
+    out = await emailFile({ to: s.exportEmail.to, subject, body, name, text: toCsv(VISIT_HEADER, visits.map((v) => visitRow(v))) });
+  } catch (err) {
+    toast(/no_email_app|No email app/.test(`${err?.code} ${err?.message}`)
+      ? 'No email app is signed in on this tablet. Sign in to Gmail (or another email app), then try again.'
+      : "Couldn't open the email app. Try again, or export from Admin → History.", 6000);
+    return;
+  }
+  saveExportState({ answered: Date.now(), since: new Date().toISOString(), snoozeUntil: 0 });
+  if (out.how === 'app') { toast('Your email app is open with the records attached: tap Send.', 6000); return; }
+  // In a browser, the file is saved and the email program opens with the recipients: the file is attached there.
+  $('[data-export-done-text]').textContent = `Saved ${name} to ${out.where}. Your email program opens with the recipients and subject filled in: attach ${name} and send. Nothing opened? Tap "Open email again".`;
+  $('[data-export-mailto]').href = out.mailto;
+  $('[data-export-ask]').hidden = true;
+  $('[data-export-done]').hidden = false;
+  $('[data-overlay="export"]').hidden = false;
+  $('[data-export-mailto]').click();
+}
 
 // ------------------------------------------------------------------ deleting old records
 
@@ -2611,12 +2791,12 @@ if (DEMO) {
 
 // ------------------------------------------------------------------ start
 
-/** Settings saved in the Google Sheet win, so every tablet on the same sheet looks the same. */
+/** Settings saved on the Raspberry Pi win, so every tablet connected to it looks the same. */
 async function refreshCloudSettings() {
-  if (MODE !== 'cloud') return false;
+  if (MODE !== 'pi') return false;
   const res = await api('getSettings');
   if (!res.ok || !res.settings) return false;
-  useSettings({ ...res.settings, storage: 'cloud', org: { ...res.settings.org, logo: res.logo || '' } }, { cache: true });
+  useSettings({ ...res.settings, storage: 'pi', org: { ...res.settings.org, logo: res.logo || '' } }, { cache: true });
   await refreshPlan().catch(() => {});
   applySettings();
   return true;
@@ -2637,7 +2817,7 @@ function startKiosk() {
 }
 
 initSetup({
-  kb, show, toast, busy, confirmTap, esc, upgrade: openUpgrade,
+  kb, show, toast, busy, confirmTap, esc, upgrade: openUpgrade, scanQr, stopScan: () => scanStop?.(),
   /** Setup finished (or an edit was saved): show the kiosk with the new settings. */
   async done({ reload, toAdmin }) {
     if (reload) { location.replace(location.pathname); return; }
@@ -2648,11 +2828,11 @@ initSetup({
   },
 });
 
-/** A visitor's phone: the company's visitor settings from the sheet, then the welcome screen. */
+/** A visitor's phone: the company's visitor settings from the Raspberry Pi, then the welcome screen. */
 async function startPhone() {
   let res;
   try { res = await api('getSettings'); } catch { res = { ok: false, error: 'network' }; }
-  state.phoneDown = !res.ok || (res.version || 1) < BACKEND_VERSION;
+  state.phoneDown = !res.ok;
   if (res.ok) {
     useSettings({ ...res.settings, org: { ...res.settings.org, logo: res.logo || '' } });
     usePoint(settings().phone);
@@ -2660,13 +2840,12 @@ async function startPhone() {
   await refreshPlan().catch(() => {});
   startKiosk();
   renderPaused();
-  if (res.ok && PAYWALL.enabled) checkStatus().then(renderPaused).catch(() => {});
 }
 
 (async () => {
   if (PHONE) { await startPhone(); return; }
   if (DEMO) useSettings(demoSettings());
-  else if (MODE === 'cloud') {
+  else if (MODE === 'pi') {
     const cached = loadCache();
     if (cached) useSettings(cached);
     applySettings();
@@ -2675,8 +2854,6 @@ async function startPhone() {
   await refreshPlan().catch(() => {});
   applySettings();
   if (PAYWALL.enabled) {
-    checkStatus().then(renderPaused).catch(() => {});
-    setInterval(() => { if (state.screen === 'welcome') checkStatus().then(renderPaused).catch(() => {}); }, 6 * 60 * 60 * 1000);
     // The paid-until date can pass while the kiosk is running.
     setInterval(() => refreshPlan().then(renderPaused).catch(() => {}), 60 * 60 * 1000);
   }
@@ -2688,33 +2865,12 @@ async function startPhone() {
   } else {
     startKiosk();
   }
-  // A license link (…/?license=VSI1…) opened on the tablet: an admin confirms it with the PIN.
-  const linkKey = new URLSearchParams(location.search).get('license');
-  if (linkKey && PAYWALL.enabled && settings().setupComplete) {
-    history.replaceState(null, '', location.pathname);
-    openPin({ title: 'Add a license', hint: 'Enter the admin PIN to add the license to this kiosk.', onSuccess() { openUpgrade(''); $('input[name="license"]').value = linkKey; applyLicense(linkKey); } });
-  }
   // Face recognition loads once the kiosk is showing and the tablet is idle, so it never slows the start.
   const whenIdle = (fn) => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 10000 }) : setTimeout(fn, 3000));
   const preloadFaces = () => setTimeout(() => whenIdle(() => {
     if (quickOn()) face.loadModels().catch((err) => console.warn('Face models not loaded yet:', err));
   }), 2500);
   if (document.readyState === 'complete') preloadFaces(); else window.addEventListener('load', preloadFaces, { once: true });
-  // With Google Sheets, open the connection to Google early.
-  if (MODE === 'cloud') {
-    for (const href of ['https://script.google.com', 'https://script.googleusercontent.com']) {
-      const l = document.createElement('link');
-      Object.assign(l, { rel: 'preconnect', href, crossOrigin: 'anonymous' });
-      document.head.appendChild(l);
-    }
-  }
-  // Offline start-up for browser kiosks (the Android app has its files built in).
-  if (!Kiosk && 'serviceWorker' in navigator && window.isSecureContext && !new URLSearchParams(location.search).has('nosw')) {
-    const hadOne = !!navigator.serviceWorker.controller;
-    navigator.serviceWorker.register('sw.js').catch((err) => console.warn('Offline start-up not available:', err));
-    // A new version was published and is saved: switch to it at the next quiet moment.
-    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadOne) state.updateReady = true; });
-  }
   // Records kept on the tablet: ask the browser never to clear them to save space.
-  if (MODE !== 'cloud' && !DEMO) navigator.storage?.persist?.().catch(() => {});
+  if (MODE !== 'pi' && !DEMO) navigator.storage?.persist?.().catch(() => {});
 })();

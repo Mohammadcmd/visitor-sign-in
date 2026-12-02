@@ -497,7 +497,7 @@ body.kb-open .screen-find .form-foot:has(.suggest:not(:empty)) .form-error { dis
 body.kb-open .demo-panel { display: none; }
 body:not([data-view="welcome"]):not([data-view="badge"]):not([data-view="admin"]) .demo-panel { display: none; }
 
-/* ---------------------------------------------------------------- portrait / smaller iPads */
+/* ---------------------------------------------------------------- portrait / smaller tablets */
 @media (max-width: 820px) {
   .choice-grid { grid-template-columns: 1fr; gap: 18px; }
   .choice-card { min-height: 0; padding: 28px; }
@@ -599,11 +599,11 @@ body:not([data-view="welcome"]):not([data-view="badge"]):not([data-view="admin"]
 
 /* Big choice cards (badges, storage, screening) */
 .cards2 { grid-template-columns: 1fr 1fr; }
-.option-card { padding: 24px 24px 24px 70px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
-.option-card::before { top: 30px; margin-top: 0; }
+.option-card { padding: 50px 24px 24px 70px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.option-card::before { top: 56px; margin-top: 0; }
 .option-card strong { font-size: 22px; }
 .option-card small { font-size: 17px; font-weight: 500; line-height: 1.45; }
-.option-card .tag { position: absolute; right: 18px; top: 18px; }
+.option-card .tag { position: absolute; left: 70px; top: 18px; }
 .tag { display: inline-block; padding: 4px 10px; border-radius: 99px; font-size: 12px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; background: #e3eaf2; color: var(--ink-soft); }
 .tag-accent { background: var(--tint); color: var(--blue-deep); }
 .pros { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; font-size: 16px; font-weight: 500; }
@@ -627,7 +627,7 @@ body:not([data-view="welcome"]):not([data-view="badge"]):not([data-view="admin"]
 .badge-chip span { color: var(--ink-soft); font-variant-numeric: tabular-nums; }
 .badge-chip button { width: 30px; height: 30px; border-radius: 50%; color: var(--ink-soft); font-size: 18px; }
 
-/* Google Sheets instructions */
+/* Numbered steps (connecting to a Raspberry Pi) */
 .guide { list-style: none; margin: 24px 0 8px; padding: 0; display: grid; gap: 4px; }
 .guide li { display: flex; gap: 16px; padding: 16px 0; border-bottom: 1px solid var(--line); font-size: 18px; line-height: 1.55; }
 .guide li:last-child { border-bottom: 0; }
@@ -901,7 +901,19 @@ code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .9em; p
 .sign-clear { position: absolute; right: 10px; top: 8px; }
 .sign-box .field { margin-top: 14px; }
 .signed-card { text-align: left; width: min(760px, calc(100% - 48px)); max-height: calc(100% - 48px); overflow-y: auto; }
+/* Every so often: email the visitor records (records kept locally) */
+.export-card { width: min(620px, calc(100% - 40px)); }
+.export-later { display: block; margin: 14px auto 0; font-size: 17px; }
+[data-export-ask][hidden], [data-export-done][hidden], [data-export-box][hidden], [data-export-to-field][hidden] { display: none; }
+
 /* Screenless on the local Wi-Fi: the guest Wi-Fi for the poster */
+.mail-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; width: 100%; margin-top: 12px; }
+.mail-form .field { margin: 0; }
+.mail-form .field-wide { grid-column: 1 / -1; }
+.set-card details.more { width: 100%; margin-top: 10px; }
+.set-card details.more summary { cursor: pointer; color: var(--ink-soft); font-size: 15px; }
+.set-text.problem { color: var(--danger, #b42318); }
+.set-card .agree.toggle { margin-top: 12px; }
 .phone-wifi { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; align-items: end; width: 100%; margin-top: 12px; }
 .phone-wifi .field { margin: 0; }
 .poster-wifi[hidden], .poster-step[hidden] { display: none; }

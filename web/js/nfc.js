@@ -18,6 +18,10 @@ export function listenForTaps(onTap, onKey) {
   let last = { tag: '', at: 0 };
 
   document.addEventListener('keydown', (e) => {
+    // A field typed in with the device's own keyboard (a visitor's phone, an office
+    // computer) gets its keys. Kiosk fields are read-only, typed by the on-screen keyboard.
+    const el = e.target;
+    if ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && !el.readOnly) return;
     const t = performance.now();
     if (e.key === 'Enter') {
       const gaps = buf.slice(1).map((c, i) => c.t - buf[i].t);

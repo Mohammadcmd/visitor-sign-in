@@ -1,70 +1,94 @@
 # Launch checklist
 
-Everything needed to put the kiosk into use, in order. Allow about an hour for the first tablet, most of it unhurried testing.
+Everything needed to put the kiosk into use, in order. Allow about an hour for the first tablet, most of it unhurried testing, plus about half an hour for a Raspberry Pi.
 
 ## 1. Decide
 
-- [ ] **Where records live.** *On this tablet* for one tablet and the simplest setup. *Google Sheets* for several tablets, email alerts, host emails, a daily summary, or seeing visitors from your desk.
-- [ ] **How visitors sign out.** NFC/RFID badges (buy a reader that "types" the card number, plus cards or fobs), or on screen with no badges.
+- [ ] **Where records live.**
+  - *On this tablet:* one tablet and the simplest setup.
+  - *On a Raspberry Pi:* several tablets sharing one log, the admin screen on office computers, emails (host emails, alerts, a daily summary, the records on a schedule), phone sign-in on the Pi's own visitor Wi-Fi, tap-to-sign-out, and nightly backups.
+- [ ] **How visitors sign out.** One of:
+  - NFC/RFID badges. Buy a reader that "types" the card number, plus cards or fobs.
+  - Numbered passes.
+  - On screen, with no badges.
+
+  With a Pi, a reader on the Pi lets visitors tap their pass on the way out.
 - [ ] **What you ask.** Only questions your business is required or entitled to ask. Decide what each answer does: nothing, politely decline, or let in and alert staff.
 - [ ] **How long you keep records.** Pick a period your policies allow (Setup → Finishing touches → Keep visitor records for).
-- [ ] **Who the admins are**, and who receives alert emails.
+- [ ] **Who the admins are**, and who receives alert emails, the daily summary and the records.
 
-## 2. Google Sheets (skip for "On this tablet")
+## 2. The Raspberry Pi (skip for "On this tablet")
 
-The setup wizard walks through this on the tablet; doing it on a computer first is quicker.
+Follow [server/README.md](../server/README.md):
 
-- [ ] Create a Google Sheet in the account that should own the records. Share it only with the people who need it.
-- [ ] **Extensions → Apps Script.** Replace everything in `Code.gs` with [`apps-script/Code.gs`](../apps-script/Code.gs). In Project Settings, tick *Show "appsscript.json"* and paste [`apps-script/appsscript.json`](../apps-script/appsscript.json).
-- [ ] **Deploy → New deployment → Web app**, *Execute as* **Me**, *Who has access* **Anyone**. Allow access when asked. Copy the URL ending in `/exec`.
-- [ ] Optional: in the sheet, set **File → Settings → Time zone** to your local time zone (expected-visitor dates and the daily summary use it).
+- [ ] Raspberry Pi OS Lite on the Pi, with SSH on. Plug it into the office network with a cable.
+- [ ] Copy the `visitor-sign-in-pi` folder to it and run `sudo bash server/install-pi.sh --country US` (your country).
+- [ ] Reserve the Pi's address in the router (a DHCP reservation).
+- [ ] Keep the setup link it shows somewhere private.
 
-## 3. The kiosk on a tablet
+## 3. The tablet
 
-**The easy way:** install the APK file the seller sends on an Android tablet. No tablet by the door? Use screenless sign-in on a PC or Raspberry Pi instead (`server/README.md`). Everything stays local.
-
-**Android tablet (recommended)**
 - [ ] Get the APK from the seller (or the latest **Release**, or **Actions → Build Android app → visitor-sign-in**).
-- [ ] For updates that install over the old version, set the signing secrets once ([android/README.md](../android/README.md#updates)).
-- [ ] Install, allow the camera, accept app pinning, and choose it as the **Home app** so it returns after a reboot ([android/README.md](../android/README.md)).
-
-**iPad or any tablet with a browser**
-- [ ] Host the kiosk over HTTPS: put the browser kiosk (`web/`, or the zip from a Release) on any static host, or use GitHub Pages.
-- [ ] Open the address once while online (it then opens even without Wi-Fi), allow the camera, and **Add to Home Screen**.
-- [ ] iPad: **Auto-Lock → Never**, and **Guided Access** on (Settings → Accessibility) to lock the iPad to the kiosk.
+- [ ] Install it, allow the camera, accept app pinning, and choose it as the **Home app** so it returns after a reboot ([android/README.md](../android/README.md)).
+- [ ] With a Pi: connect the tablet to the **office** Wi-Fi (not the visitor Wi-Fi).
 
 ## 4. Set up
 
-- [ ] Run the setup wizard on the tablet. Its first step checks the tablet: fix anything it flags (it says how), tap a badge on the reader, and look at the camera once.
-- [ ] With Google Sheets, paste the `/exec` URL on the *Connect* step.
-- [ ] Choose an admin PIN only admins know (6 to 8 digits). It's stored as a one-way hash; it can be changed in Admin → Settings → Admin login.
-- [ ] Register the badges by tapping them during setup (or later in Admin → Badges). Label each card with its number (V1, V2, …).
-- [ ] Decide how visitors agree to the rules: a tick box, or a signature from new visitors or at every visit (Finishing touches → Signature). With Google Sheets, choose whether to offer an emailed copy.
-- [ ] Offer Spanish if your visitors would use it, and translate your own questions and rules (Finishing touches → Languages).
-- [ ] More tablets on the same sheet: Admin → Settings → **Connect another tablet**, then scan the QR code with each tablet (or open the private link on it).
+- [ ] **Run the setup wizard on the tablet.** Its first step checks the tablet: fix anything it flags (it says how), tap a badge on the reader, and look at the camera once.
+- [ ] **With a Pi:** choose **On a Raspberry Pi** and scan the setup link's QR code.
+- [ ] **Choose an admin PIN** only admins know (6 to 8 digits). It's stored as a one-way hash, and can be changed in Admin → Settings → Admin login.
+- [ ] **Register the badges** by tapping them during setup (or later in Admin → Badges). Label each card with its number (V1, V2, …).
+- [ ] **Decide how visitors agree to the rules:** a tick box, or a signature from new visitors or at every visit (Finishing touches → Signature).
+- [ ] **Choose how often the records are emailed, and to whom** (Finishing touches → Email the visitor records).
+- [ ] **Offer Spanish** if your visitors would use it, and translate your own questions and rules (Finishing touches → Languages).
+- [ ] **With a Pi, in Admin → Settings:**
+  - **Email:** the business email address and an app password, then **Send a test email**.
+  - **Backups:** a USB stick in the Pi, a shared folder, or both, then **Back up now**.
+  - **Phone sign-in:** switch it on, check the visitor Wi-Fi's name, and print the poster for the door.
+  - **Badges:** link each numbered pass's NFC tag (tap it on the Pi's reader).
+- [ ] **More tablets:** Admin → Settings → **Connect another tablet or computer**, then scan the QR code with each tablet. Open the same link on office computers for the admin screen.
 
 ## 5. Test before the first visitor
 
-- [ ] Sign in as a new visitor, start to finish, as a visitor would.
-- [ ] Sign in again as a returning visitor (by name, and with quick entry if it's on).
-- [ ] Answer a screening question so it **declines**: check the polite message, the red dot, Admin → Needs attention, and the email (Google Sheets).
-- [ ] Use **Staff override** on the decline screen, and **Let in** from Needs attention.
-- [ ] Sign out (badge tap, or "Leaving?") and try **Undo**.
-- [ ] Add an expected visitor and sign in as them; check the host email (Google Sheets).
-- [ ] With signatures on, sign in a new visitor with a finger, then open Admin → History → Signed copy. With Google Sheets, open the PDF in the visitor's Drive folder, and ask for an emailed copy to check it arrives.
-- [ ] Open **Admin → Settings → Diagnostics**: everything should read normally (connection, script version, badge reader, camera, offline start-up).
-- [ ] Run a **Roll call** once so staff know where it is.
-- [ ] Then clear the test records: delete the test rows in the sheet, or (on the tablet) Admin → Settings → Start over and set up again.
+- [ ] **Sign in** as a new visitor, start to finish, as a visitor would.
+- [ ] **Sign in again** as a returning visitor, by name, and with quick entry if it's on.
+- [ ] **A decline:** answer a screening question so it declines. Check:
+  - the polite message
+  - the red dot
+  - Admin → Needs attention
+  - with a Pi, the alert email
+- [ ] **Overrides:** use **Staff override** on the decline screen, and **Let in** from Needs attention.
+- [ ] **Sign out** (badge tap, pass tap on the Pi, or "Leaving?") and try **Undo**.
+- [ ] **An expected visitor:** add one and sign in as them. With a Pi, check the host email.
+- [ ] **Signatures:** with signatures on, sign in a new visitor with a finger, then open Admin → History → Signed copy.
+- [ ] **Phone sign-in** (with a Pi): join the visitor Wi-Fi with a phone. The sign-in page should open by itself. Sign in, then sign out on the phone.
+- [ ] **Diagnostics:** open **Admin → Settings → Diagnostics**. Everything should read normally: the connection, the Pi's version, the badge reader and the camera.
+- [ ] **Roll call:** run one once so staff know where it is.
+- [ ] **Clear the test records:**
+  - on the tablet: Admin → Settings → Start over, and set up again
+  - with a Pi: reinstall it from scratch, or keep them as a test
 
 ## 6. On the day
 
 - [ ] Put up the privacy notice by the kiosk ([template](privacy-notice.md)).
 - [ ] Keep the tablet plugged in, with the badge tray next to the reader.
-- [ ] Show front-desk staff: the admin screen (hold the logo 2.5 s), Needs attention, Expected, Roll call, and Staff override.
+- [ ] Show front-desk staff:
+  - the admin screen (hold the logo 2.5 s)
+  - Needs attention
+  - Expected
+  - Roll call
+  - Staff override
 
 ## Keeping it running
 
-- **Updates:** new versions are GitHub Releases. Android: install the new APK over the old one. Browser: the kiosk picks up the new version by itself the next time it loads (it reloads itself every night). If a release changes `Code.gs`, Admin → Settings → Diagnostics says the script needs updating: copy the latest code into Apps Script and **Deploy → Manage deployments → Edit → New version**.
-- **Backups:** Google Sheets keeps its own version history. On the tablet, export visits and visitors from Admin → History now and then, and keep the settings file from Admin → Settings → Export settings.
-- **Forgotten PIN:** Google Sheets: delete `ADMIN_PIN_HASH` in Apps Script → Project Settings → Script properties and add `ADMIN_PIN` with a new PIN. On the tablet: Start over is behind the PIN, so the only way back in is to clear the browser's data for the kiosk (or reinstall the app) and set up again, which also erases the records kept on the tablet. Keep the PIN somewhere safe, and export regularly.
-- **Something wrong?** Admin → Settings → Diagnostics first, then [android/README.md](../android/README.md#troubleshooting).
+- **Updates:**
+  - Android: install the new APK over the old one. It's signed with the same key, so it installs as an update.
+  - Raspberry Pi: copy the new folder to it and run `install-pi.sh` again. The records are kept.
+  - If the Pi needs updating, Admin → Settings → Diagnostics says so.
+- **Backups:**
+  - With a Pi, it backs up every night, and Admin → Settings → Backups shows the last backup. To restore one, see [server/README.md](../server/README.md#restoring-a-backup).
+  - On the tablet, export visits and visitors from Admin → History now and then, and keep the settings file from Admin → Settings → Export settings.
+- **Forgotten PIN:**
+  - With a Pi: `--set-pin` ([server/README.md](../server/README.md#good-to-know)).
+  - On the tablet: Start over is behind the PIN, so the only way back in is to clear the app's data (or reinstall it) and set up again. That also erases the records kept on the tablet. Keep the PIN somewhere safe, and export regularly.
+- **Something wrong?** Admin → Settings → Diagnostics first, then [android/README.md](../android/README.md#troubleshooting) and [server/README.md](../server/README.md).

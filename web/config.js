@@ -1,39 +1,32 @@
 // Kiosk settings that aren't chosen in the setup wizard, and the connection to
-// the Google Sheets backend.
+// a Raspberry Pi that keeps the records (server/README.md).
 //
 // Where records are kept is chosen during setup:
-//  - On this tablet: no connection; everything stays in this browser.
-//  - Google Sheets: the setup wizard connects to the Apps Script web app and
-//    remembers the connection on this tablet.
-// The connection can also come from:
-//  - the Android app: the build writes it into kiosk-connection.js
-//    (see android/README.md), so the tablet needs no setup at all;
-//  - a setup link opened once on the tablet:
-//    https://<kiosk address>/?api=<Apps Script /exec URL>&key=<kiosk key>
-//    The tablet remembers both and removes them from the address bar.
-//    Open ?disconnect to forget them.
+//  - On this tablet: no connection; everything stays on this tablet.
+//  - On a Raspberry Pi: the tablet connects to the Pi on the office network,
+//    and every tablet connected to it shares one log.
+// The connection comes from the Pi's setup link, scanned or pasted in setup,
+// or opened once in a browser:
+//    http://<the Pi's address>:8080/web/?api=http://<the Pi's address>:8080/box/<id>&key=<kiosk key>
+// The tablet remembers both and removes them from the address bar. Open
+// ?disconnect to forget them. The Android app can also be built with it
+// (kiosk-connection.js, see android/README.md).
 // Open ?demo to try the kiosk with sample data (nothing is saved, admin PIN 123456).
 // A phone link (the QR code by the door, Admin → Settings → Phone sign-in) is
-//    https://<kiosk address>/?visit=<phone key>&api=<Apps Script /exec URL>
+//    http://<the Pi's visitor Wi-Fi address>/web/?visit=<phone key>&api=<…/box/<id>>
 // It opens the visitor screens on the visitor's own phone; nothing is saved
 // as a kiosk connection.
 
 const STORAGE_KEY = 'kiosk-connection';
-const LEGACY_KEY = 'shocktech-kiosk-connection';
 
 const query = new URLSearchParams(location.search);
+/** A Raspberry Pi's address for requests: http(s)://<address>[:port]/box/<20 letters and digits>. */
+export const PI_API_RE = /^https?:\/\/[^/?#\s]+\/box\/[a-z0-9]{20}$/;
 
 function readSaved() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-    if (saved && saved.api && saved.key) return saved;
-    // Tablets set up before the kiosk became configurable kept it under an older name.
-    const legacy = JSON.parse(localStorage.getItem(LEGACY_KEY));
-    if (legacy && legacy.api && legacy.key) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(legacy));
-      localStorage.removeItem(LEGACY_KEY);
-      return legacy;
-    }
+    if (saved && PI_API_RE.test(saved.api || '') && saved.key) return saved;
   } catch { /* private mode */ }
   return {};
 }
@@ -41,9 +34,9 @@ function readSaved() {
 function connection() {
   // Built into the Android app at build time; always wins.
   const built = window.KIOSK_CONNECTION;
-  if (built && built.api && built.key) return { ...built, builtIn: true };
+  if (built && PI_API_RE.test(built.api || '') && built.key) return { ...built, builtIn: true };
   let saved = readSaved();
-  if (query.get('api') && query.get('key')) {
+  if (PI_API_RE.test(query.get('api') || '') && query.get('key')) {
     saved = { api: query.get('api'), key: query.get('key') };
     saveConnection(saved.api, saved.key);
     history.replaceState(null, '', location.pathname);
@@ -60,24 +53,16 @@ export function saveConnection(api, key) {
 }
 
 export function forgetConnection() {
-  try { localStorage.removeItem(STORAGE_KEY); localStorage.removeItem(LEGACY_KEY); } catch { /* nothing stored */ }
+  try { localStorage.removeItem(STORAGE_KEY); } catch { /* nothing stored */ }
 }
 
 const saved = connection();
 
-/** The kiosk's version. Keep it in step with package.json and sw.js (the tests check). */
-export const APP_VERSION = '1.1.0';
+/** The kiosk's version. Keep it in step with package.json (the tests check). */
+export const APP_VERSION = '1.2.0';
 
 export const CONFIG = {
-  // The seller's website (site/, optional): the newest version (latest.json), the browser
-  // kiosk (web/) for phones, and license status files. Empty: everything stays local (the
-  // tablet, or a PC or Raspberry Pi on the building's Wi-Fi) and nothing calls a website.
-  // Set it (such as 'https://visitor-sign-in.example.workers.dev/') once the website is published.
-  SITE_URL: '',
-  // Asked instead when the website can't be reached (GitHub owner/repository, while its releases are public).
-  UPDATES_FROM: 'Mohammadcmd/visitor-sign-in',
-
-  // Apps Script web app URL ending in /exec, and the key this kiosk connected with
+  // The Raspberry Pi's address for requests (…/box/<id>), and the kiosk key this tablet connected with
   API_URL: saved.api || '',
   KIOSK_KEY: saved.key || '',
   // The connection came with the Android app, so it can't be changed on the tablet
@@ -85,12 +70,7 @@ export const CONFIG = {
   // ?demo: sample company and data, a panel that simulates badge taps, admin PIN 123456
   DEMO: query.has('demo') && !saved.api,
   // ?visit=…&api=…: a visitor's phone, from the QR code by the door
-  PHONE: /^ph[A-Z0-9]{30}$/.test(query.get('visit') || '') && /^https?:\/\//.test(query.get('api') || '') ? { key: query.get('visit'), api: query.get('api') } : null,
-  // Records on a Raspberry Pi or PC (server/), reached through the website (…/box/<id>): no emails from it yet.
-  BOX: [saved.api, query.get('api')].some((u) => /^https?:\/\/[^/]+\/box\/[a-z0-9]{20}$/.test(u || '')),
-  // Where this kiosk is on the web (such as 'https://yourcompany.com/web/'), for the phone sign-in QR code.
-  // Empty: the address it's open at (browser kiosks), or the website's kiosk (SITE_URL + 'web/') in the Android app.
-  PUBLIC_URL: '',
+  PHONE: /^ph[A-Z0-9]{30}$/.test(query.get('visit') || '') && PI_API_RE.test(query.get('api') || '') ? { key: query.get('visit'), api: query.get('api') } : null,
 
   // Return to the welcome screen after this long without a touch (ms)
   IDLE_MS: 90 * 1000,

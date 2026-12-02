@@ -1,4 +1,7 @@
 // Native bits of the Android app (see android/), and saving files from the kiosk.
+import { toCsv } from './csv.js';
+
+export { toCsv };
 
 /** The Android app's Kiosk plugin, or null in a browser. */
 export const Kiosk = window.Capacitor?.isNativePlatform?.() ? window.Capacitor.registerPlugin?.('Kiosk') || null : null;
@@ -23,14 +26,22 @@ export async function saveFile(name, text, mime = 'text/plain') {
   return 'your downloads';
 }
 
-/** A CSV file that opens cleanly in Excel and Google Sheets, with formula-looking cells defused. */
-export function toCsv(header, rows) {
-  const cell = (v) => {
-    let s = v == null ? '' : String(v);
-    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
-    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  return '﻿' + [header, ...rows].map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
+/**
+ * Emails a file from the account signed in on this device. In the Android app,
+ * the tablet's email app opens with the recipients, subject, text and the file
+ * attached: the person taps Send. In a browser (which can't attach files to an
+ * email), the file is saved and the email program opens with everything but
+ * the attachment. Resolves { how: 'app' } or { how: 'download', where, mailto }.
+ */
+export async function emailFile({ to, subject, body, name, text, mime = 'text/csv' }) {
+  const list = String(to || '').split(/[,;\s]+/).filter(Boolean);
+  if (Kiosk?.emailFile) {
+    await Kiosk.emailFile({ to: list, subject, body, name, text, mime });
+    return { how: 'app' };
+  }
+  const where = await saveFile(name, text, mime);
+  const mailto = `mailto:${list.map(encodeURIComponent).join(',')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(`${body}\n\n(Attach ${name}: it was just saved to ${where}.)`)}`;
+  return { how: 'download', where, mailto };
 }
 
 /** "2026-11-04" for file names, in the tablet's own time zone. */

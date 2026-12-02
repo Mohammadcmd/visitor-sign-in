@@ -1,7 +1,6 @@
 // The kiosk's record engine: every action (signing in, badges, the admin screen)
-// against one company's records. The on-tablet kiosk (js/api.js) and the cloud
-// service (cloud/) both run it, so they follow exactly the same rules. It
-// mirrors apps-script/Code.gs action for action.
+// against one company's records. The on-tablet kiosk (js/api.js) and the
+// Raspberry Pi (server/box.mjs) both run it, so they follow exactly the same rules.
 //
 // It knows nothing about where things are kept: the caller hands it the records
 // (a plain object, see emptyStore), the settings, a place for photos and
@@ -100,6 +99,13 @@ function cleanAgreement(x) {
   };
 }
 
+/** A visit as the history list and the spreadsheet show it. */
+export const historyRow = (v) => ({
+  visitId: v.id, signedIn: v.signedIn, signedOut: v.signedOut || '', first: v.first, last: v.last,
+  company: v.company, visiting: v.visiting, purpose: v.purpose, kind: v.kind, badge: v.badge || '',
+  method: v.method, signedOutBy: v.signedOutBy || '', screening: v.screening || '', hostNotified: v.hostNotified || '', signedCopy: v.signature ? 'Yes' : '',
+});
+
 function signOut(s, visit, by) {
   visit.signedOut = now();
   visit.signedOutBy = by;
@@ -115,10 +121,12 @@ function signOut(s, visit, by) {
  *   files         { put(key, dataUrl), get(key) → dataUrl or '', del(key) } for photos and signatures
  *   clock         from makeClock
  *   demo          demo mode: the admin PIN is always 123456
+ *   adminExtra    (s, action, args) → answer or undefined: more admin actions (a Raspberry Pi's
+ *                 email account, reader and backups), after the admin token is checked
  * Returns { act(store, action, args) }, which changes the store in place; the
  * caller saves it afterwards unless the action is one of READS.
  */
-export function createEngine({ version, settings, saveSettings, files, clock = makeClock(), demo = false, demoPin = '123456' }) {
+export function createEngine({ version, settings, saveSettings, files, clock = makeClock(), demo = false, demoPin = '123456', adminExtra = null }) {
   const tokens = new Map();
   let pinFails = { n: 0, until: 0 };
 
@@ -365,7 +373,7 @@ export function createEngine({ version, settings, saveSettings, files, clock = m
         if (b.status !== 'in use') return { ok: true, result: 'not_out', badge: b.badge };
         const visit = s.visits.find((x) => x.id === b.visitId);
         const name = b.holder, visitId = b.visitId, badge = b.badge;
-        if (visit) signOut(s, visit, 'Badge tap at kiosk');
+        if (visit) signOut(s, visit, a.on === 'pi' ? 'Pass tapped on the Raspberry Pi' : 'Badge tap at kiosk');
         else Object.assign(b, { status: 'available', holder: '', visitorId: '', visitId: '', since: '' });
         return { ok: true, result: 'signed_out', badge, name, first: visit ? visit.first : name, visitId };
       }
@@ -414,7 +422,7 @@ export function createEngine({ version, settings, saveSettings, files, clock = m
         return {
           ok: true, version, logo: st.org.logo || '',
           settings: {
-            setupComplete: true, storage: 'cloud', badges: false, passes: !!st.passes && !st.badges, quickEntry: false, hosts: [], notifyHosts: false,
+            setupComplete: true, storage: 'pi', badges: false, passes: !!st.passes && !st.badges, quickEntry: false, hosts: [], notifyHosts: false,
             org: { name: st.org.name || '', tagline: st.org.tagline || '', accent: st.org.accent || '' },
             form: st.form, screening: { questions: st.screening.questions || [], declineMessage: st.screening.declineMessage || '' },
             photos: st.photos, languages: st.languages, translations: st.translations, signature: { ...st.signature, emailCopy: false },
@@ -492,11 +500,7 @@ export function createEngine({ version, settings, saveSettings, files, clock = m
           const v = s.visits[i];
           if (new Date(v.signedIn).getTime() < since) continue;
           if (q && !nameKey([v.first, v.last, v.company, v.visiting].join(' ')).includes(q)) continue;
-          out.push({
-            visitId: v.id, signedIn: v.signedIn, signedOut: v.signedOut || '', first: v.first, last: v.last,
-            company: v.company, visiting: v.visiting, purpose: v.purpose, kind: v.kind, badge: v.badge || '',
-            method: v.method, signedOutBy: v.signedOutBy || '', screening: v.screening || '', hostNotified: '', signedCopy: v.signature ? 'on this tablet' : '',
-          });
+          out.push(historyRow(v));
         }
         return { ok: true, visits: out };
       }
@@ -614,6 +618,10 @@ export function createEngine({ version, settings, saveSettings, files, clock = m
         if (action === 'adminRestoreBadge') b.note = '';
         return { ok: true };
       }
+    }
+    if (adminExtra) {
+      const out = await adminExtra(s, action, a);
+      if (out) return out;
     }
     return { ok: false, error: 'unknown_action' };
   }

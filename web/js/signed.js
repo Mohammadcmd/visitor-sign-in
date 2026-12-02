@@ -1,7 +1,6 @@
-// Signed text: license keys (VSI1.…) and license status files (VSS1.…), made
-// by the seller's tools (tools/license/) with their private key. Checked by the
-// kiosk (web/js/plans.js) and by the website before it accepts a status file
-// (site/worker.js), with the public half of the key. Browser and Worker alike.
+// Signed text: license keys (VSI1.…), made by the seller's tools
+// (tools/license/) with their private key, and checked offline by the kiosk
+// (web/js/plans.js) with the public half of the key. Browser and Node alike.
 
 export const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 export const unb64url = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), (c) => c.charCodeAt(0));

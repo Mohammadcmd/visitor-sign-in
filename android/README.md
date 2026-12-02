@@ -1,6 +1,6 @@
 # Visitor Sign-In: Android app
 
-The kiosk from `web/` packaged as an Android app (APK) for a lobby tablet. It runs full screen, keeps the screen on and keeps the tablet locked to the app. On first start it opens the setup wizard (see the main README). Optionally, the Google Sheets connection can be built into the app, so a tablet needs no connecting at all.
+The kiosk from `web/` packaged as an Android app (APK) for a lobby tablet. It runs full screen, keeps the screen on and keeps the tablet locked to the app. On first start it opens the setup wizard (see the main README), where records are kept on the tablet or on a Raspberry Pi in the office ([server/README.md](../server/README.md)). Optionally, a Pi's connection can be built into the app, so a tablet needs no connecting at all.
 
 ## What you need
 
@@ -19,7 +19,7 @@ The kiosk from `web/` packaged as an Android app (APK) for a lobby tablet. It ru
 2. When the run finishes, download **visitor-sign-in** from its page. The download is a zip containing the APK.
 
 Optional repository secrets (**Settings → Secrets and variables → Actions**):
-- `KIOSK_API_URL` and `KIOSK_KEY`: build the Google Sheets connection into the app: the web app URL ending in `/exec`, and the `KIOSK_KEY` script property (Admin → Settings → Connect another tablet shows both in its link). Every tablet with this APK then connects to that sheet on its own.
+- `KIOSK_API_URL` and `KIOSK_KEY`: build a Raspberry Pi's connection into the app. Both are in the Pi's setup link: the `api=` part (like `http://192.168.1.20:8080/box/…`, decoded) and the `key=` part (`k-…`). Every tablet with this APK then connects to that Pi on its own. Give the Pi a fixed address in the router first.
 - `KIOSK_APP_ID`: the Android app id (default `com.visitorsignin.kiosk`). Set it to the id of an app that's already on your tablets, so they take the new version as an update.
 - The signing secrets under **Updates** below.
 
@@ -28,16 +28,16 @@ Optional repository secrets (**Settings → Secrets and variables → Actions**)
 ```bash
 npm ci
 npm run android:build
-# or, with the connection built in:
-KIOSK_API_URL="https://script.google.com/macros/s/…/exec" KIOSK_KEY="…" npm run android:build
+# or, with a Raspberry Pi's connection built in:
+KIOSK_API_URL="http://192.168.1.20:8080/box/…" KIOSK_KEY="k-…" npm run android:build
 # → dist/visitor-sign-in.apk
 ```
 
-Without `KIOSK_API_URL` and `KIOSK_KEY`, the setup wizard lets you choose: records on the tablet, or connect a Google Sheet.
+Without `KIOSK_API_URL` and `KIOSK_KEY`, the setup wizard lets you choose: records on the tablet, or on a Raspberry Pi.
 
 ## 2. Install it on the tablet
 
-1. Copy the APK to the tablet (USB cable, Google Drive, or email) and open it.
+1. Copy the APK to the tablet (USB cable, a USB stick, or email) and open it.
 2. Android asks to allow installs from that source. Allow it, then tap **Install**.
 3. Open **Visitor Sign-In**. When asked, allow the **camera**. The setup wizard opens.
 4. Android asks whether to **pin** the app. Tap **Got it / Start**. This keeps visitors inside the kiosk.
@@ -59,11 +59,17 @@ To undo this later: **Settings → Apps → Default apps → Home app**.
 
 ## 3. Badges
 
-The setup wizard registers badges as you tap them. To add more later: hold the logo on the welcome screen for 2.5 seconds, enter the admin PIN, go to **Badges → Add badge**, then tap each card on the reader. They're numbered V1, V2, … in order.
+The setup wizard registers badges as you tap them. To add more later: hold the logo on the welcome screen for 2.5 seconds, enter the admin PIN, go to **Badges → Add badge**, then tap each card on the reader. They're numbered V1, V2, … in order. With a Raspberry Pi, cards can also be tapped on the Pi's reader.
 
-## Exports
+## Exports and email
 
 CSV exports and the settings backup (admin screen → History and Settings) are saved to the tablet's **Downloads** folder. On Android 9 and older they go to the app's own folder instead (`Android/data/<app id>/files/Download`); the kiosk shows the exact path.
+
+With records on the tablet, the kiosk can ask staff every so often to email the visits (Setup → Finishing touches → Email the visitor records). "Yes, email it" opens the tablet's email app with the spreadsheet attached and the recipients filled in, so an email account must be signed in on the tablet (Gmail or another email app).
+
+## The office network
+
+With a Raspberry Pi, the tablet reaches it over the office Wi-Fi at its local address (`http://192.168.…`). There's no https certificate for a local address, so the app allows plain http (`network_security_config.xml`). It makes no other network requests. Connect the tablet to the office network, not the Pi's visitor Wi-Fi.
 
 ## Admin: getting out of the kiosk
 
@@ -87,7 +93,7 @@ To undo it, factory-reset the tablet.
 ## Updates
 
 - Every build is signed. Android only installs a new version **over** the old one if both were signed with the same key.
-- Builds without a release key use a throwaway debug key. To install a newer debug build, uninstall the old app first. With Google Sheets nothing important is lost, because visits live in the sheet. With records on the tablet, uninstalling erases them, so use a release key (below).
+- Builds without a release key use a throwaway debug key. To install a newer debug build, uninstall the old app first. With a Raspberry Pi nothing important is lost, because the visits live on the Pi. With records on the tablet, uninstalling erases them, so use a release key (below).
 - To sign every build with one permanent key, create a keystore once and add it to the GitHub secrets:
 
   ```bash
@@ -103,7 +109,7 @@ To undo it, factory-reset the tablet.
 | Problem | Fix |
 |---|---|
 | Badge taps do nothing | Tap anywhere on the kiosk screen once, so it has keyboard focus. Check that the reader types numbers in another app. |
-| A small "Offline · reconnecting…" label | The tablet can't reach Google. Sign-ins need the connection. New face photos wait on the tablet and are sent automatically once it's back. (With records on the tablet, there's nothing to reach.) |
+| A small "Offline · reconnecting…" label | The tablet can't reach the Raspberry Pi: check the Pi is on, the tablet is on the office Wi-Fi, and the Pi's address hasn't changed. What couldn't be sent waits on the tablet and goes once it's back. (With records on the tablet, there's nothing to reach.) |
 | Animations stutter | The app turns off blur effects automatically on slower tablets. Updating Android System WebView also helps. |
 | The camera bubble says "Camera off" | Allow the camera: **Settings → Apps → Visitor Sign-In → Permissions → Camera**. |
 | Everything looks small | The app scales itself to fit the screen. A tablet with a larger screen shows it bigger. |

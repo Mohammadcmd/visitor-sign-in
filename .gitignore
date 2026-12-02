@@ -20,8 +20,5 @@ test-results/
 # License signing key (tools/license/keygen.mjs): never commit it
 license-private.pem
 *.pem
-# The license tools' ledger (customers, payments) and status files: keep them, never commit them
+# The license tools' ledger (customers, payments): keep it, never commit it
 licenses.json
-license-status/
-# Cloudflare local state (cloud/: wrangler dev and tests)
-.wrangler/

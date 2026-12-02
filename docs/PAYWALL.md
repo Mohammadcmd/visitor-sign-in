@@ -1,6 +1,6 @@
 # Selling Visitor Sign-In: licenses per kiosk
 
-The kiosk ships with per-tablet licensing that is **switched off**: with it off, the kiosk is free to use and no license is mentioned anywhere. This guide is for whoever sells the kiosk. It covers switching licensing on, selling a kiosk, renewals, payments (checks included), and switching a kiosk off when it isn't paid.
+The kiosk ships with per-tablet licensing that is **switched off**: with it off, the kiosk is free to use and no license is mentioned anywhere. This guide is for whoever sells the kiosk. It covers what selling costs, switching licensing on, selling a kiosk, renewals, and payments (checks included). Everything is checked offline: there's no website to run.
 
 ## How it works
 
@@ -12,8 +12,8 @@ The kiosk ships with per-tablet licensing that is **switched off**: with it off,
   - Nothing is deleted. Nobody is stuck inside, and the business always has its records.
   - A renewed key turns everything straight back on.
 - **The trial:** 30 days (`trialDays`) from when setup is finished, then a license is needed. Setup itself is never paused.
-- **Local by default:** licenses are checked offline, by the paid-until date in the key. To renew, send the customer the new key (typed, pasted, a QR code, or a license link). There's no website to set up.
-- **Status files (optional, needs a website):** with a website (`statusUrl`, [site/README.md](../site/README.md)), each kiosk also reads its license's small signed file a few times a day. That picks up renewals without anyone typing a key, and lets you switch a kiosk off early (a bounced check). It also stops clock tricks: the kiosk remembers the real date the website reported, so setting the tablet's clock back doesn't stretch a license.
+- **Offline:** licenses are checked on the tablet, by the paid-until date in the key. To renew, send the customer the new key (typed, pasted, or a QR code to scan).
+- **Clock tricks don't help:** the kiosk remembers the latest date it has seen, so setting the tablet's clock back after that doesn't stretch a license.
 - **A phone sign-in QR code is licensed like a kiosk.** It has its own code (Admin → Settings → Phone sign-in), and its key is entered there and kept in the shared settings. When it isn't paid, visitors' phones show "Sign-ins are paused", and signing out still works. Issue it the same way: `npm run license:issue -- --customer "Acme" --tablet <the QR code's code>`.
 - **Each tablet keeps its own key.** If a tablet's app data is erased, it gets a new code and needs a new key (re-issue it, for free if it's the same tablet).
 
@@ -37,7 +37,6 @@ The kiosk ships with per-tablet licensing that is **switched off**: with it off,
      price: '$499 per kiosk, then $149 a year',
      law: 'the State of Ohio',                              // the license agreement's governing law
      buyUrl: 'https://buy.stripe.com/your-payment-link',   // optional; checks are welcome either way
-     statusUrl: '',                                          // '' = local: no website (optional: site/README.md)
      publicKey: { kty: 'EC', crv: 'P-256', x: '…', y: '…' },  // printed by keygen
    };
    ```
@@ -63,9 +62,8 @@ It's a draft: have a lawyer review it first ([docs/legal/README.md](legal/README
    This:
    - Prints the key (`VSI1.…`), paid for a year from today. Use `--until 2027-12-31` for another date.
    - Records the license and the payment in `licenses.json`.
-   - Writes the license's status file in `license-status/` (and sends it to your website, if you have one).
-   - Adds `--link https://your-kiosk-address/` for a license link and `--qr acme.svg` for a QR code.
-3. Send the customer the key. They add it in **Admin → Settings → License** (type, paste or scan the QR code), or by opening the link on the tablet once (it asks for the admin PIN).
+   - With `--qr acme.svg`, also saves the key as a QR code to print or send.
+3. Send the customer the key. They add it in **Admin → Settings → License**: type it, paste it, or scan the QR code with the tablet's camera.
 `--any-tablet` instead of `--tablet` makes a key that works on any tablet, for your own kiosks.
 
 ## Renewals
@@ -75,19 +73,12 @@ npm run license:list -- --due 30            # licenses ending in the next 30 day
 npm run license:renew -- --id 3f9a1c2b7d4e5f60 --paid check --amount 149 --ref 1002
 ```
 
-Renewing adds a year from the current paid-until date, or from today if it ended long ago. `--until` or `--years 2` set something else. Send the customer the new key it prints. With a website, the status file goes there, and the kiosk renews itself the next time it's online. The new key is printed too, for a kiosk that's kept offline.
+Renewing adds a year from the current paid-until date, or from today if it ended long ago. `--until` or `--years 2` set something else. Send the customer the new key it prints (add `--qr renewal.svg` for a QR code), and they enter it in Admin → Settings → License.
 
 ## When a customer doesn't pay
 
-- **Do nothing:** after the paid-until date and the 14-day grace period, the kiosk pauses by itself, even offline.
-- **Switch it off now** (a bounced check, a refund):
-
-  ```bash
-  npm run license:off -- --id 3f9a1c2b7d4e5f60 --note "check 1002 bounced"
-  npm run license:on  -- --id 3f9a1c2b7d4e5f60     # when it's sorted out
-  ```
-
-  This needs a website: the status file goes there, and the kiosk pauses at its next check (within a few hours when online). Kept local, a kiosk pauses by itself after its paid-until date and the grace period.
+- **Do nothing:** after the paid-until date and the 14-day grace period, the kiosk pauses by itself, offline.
+- **A bounced check or a refund:** don't send the renewal key until it's paid. A key already sent works until its paid-until date, so for new customers, consider sending the key once the check has cleared.
 
 ## Payments and your records
 
@@ -95,20 +86,30 @@ Renewing adds a year from the current paid-until date, or from today if it ended
 - `npm run license:payments -- --csv payments.csv` saves every payment as a spreadsheet for your accountant.
 - **Checks:** deposit them with your bank's mobile app. Keep a W-9 ready, since businesses often ask for one before paying a vendor. Sales tax on software depends on the state, so ask your accountant.
 
-## Status files on a website (optional)
-
-Kept local (`statusUrl: ''`), nothing below is needed: keys carry their paid-until date.
-
-`license-status/` holds one small signed file per license, named by the license id. The license tools send each one to your website ([site/README.md](../site/README.md)) when they change it. The website keeps a file only if it's signed with your key and newer than the one it has, so nobody else can switch a kiosk off or on.
-
-- No internet when you issued or renewed? Run `npm run license:publish` later. It sends them all again, and the ones already there are left as they are.
-- Nothing is sent until licensing is switched on in `web/js/plans.js` with your public key, and the website has been published with it.
-- `--no-publish` skips sending, and `--publish <address>` sends to another website.
-
-The files hold nothing secret, and the ids are random, so nobody can list your customers. Each file holds that license's key, which includes the customer's name.
-
 ## Limits to know about
 
 - The check runs in the app on the tablet. It stops honest customers from running unpaid kiosks, but someone who edits the app's code could switch it off. **Keep the repository private** and give customers only the built APK.
-- A kiosk that's never online can't hear that you switched it off. It still pauses on its own at the paid-until date plus the grace period.
 - Changing your signing key makes every key issued with the old one stop working.
+
+## What selling costs
+
+| Part | Choice | Cost |
+|---|---|---|
+| The app | The APK, built by GitHub Actions and signed with your permanent key, sent to customers directly | Free |
+| Google's developer verification | Google is making Android tablets install apps only from verified developers, even outside the Play Store (in four countries since September 2026, worldwide from 2027). Register once in the Android Developer Console | **$25 once**, with an ID check |
+| Licenses | Signed keys made on your computer (`npm run license:*`), checked by the kiosk offline | Free |
+| The Raspberry Pi (for customers who want one) | A Pi 4 or 5 with a case, power supply and SD card; a USB NFC reader | About $80 to $120, plus about $20 for a reader |
+| Payments | Checks (no fee), or a Stripe Payment Link for cards | Stripe: about 2.9% + 30¢ per card payment, no monthly fee |
+| Customer records | On their tablet or their own Raspberry Pi | Nothing to you |
+| License agreement, privacy policy | Drafted in [docs/legal/](legal/README.md); a lawyer's review is worth paying for before launch | Review fee only |
+
+## Before you sell
+
+- [ ] **Make the GitHub repository private.** It's public under the Apache 2.0 license, which lets anyone build the app for free and remove the license check. Settings → General → Danger Zone → Change visibility.
+- [ ] **Your license signing key:** `npm run license:keygen`, then paste the public key into `web/js/plans.js`. Back up `license-private.pem` and `licenses.json` in two safe places.
+- [ ] **The Android signing key**, set once in GitHub secrets ([android/README.md](../android/README.md#updates)) and backed up. Every update must be signed with it, or customers must uninstall and reinstall.
+- [ ] **Google's Android Developer Console:** register as an organization before Google's verification reaches your customers' countries.
+- [ ] **For checks:** a business bank account with mobile deposit, the name checks are made payable to, a mailing address, and a W-9 ready.
+- [ ] Optional: a Stripe account and a Payment Link for card payments.
+- [ ] A support email address and phone number to show on the license screen.
+- [ ] A lawyer's review of the drafts, then fill in `seller`, `supportEmail`, `supportPhone`, `price` and `law` in `PAYWALL`.

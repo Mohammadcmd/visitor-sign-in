@@ -1,7 +1,7 @@
 // The setup wizard: the questions a business answers once to make the kiosk
 // theirs. It runs on first start, and the admin screen reopens single sections
 // of it to change them later.
-import { CONFIG, saveConnection } from '../config.js';
+import { CONFIG, PI_API_RE, saveConnection } from '../config.js';
 import { call, callBackend, MODE, BACKEND_VERSION } from './api.js';
 import {
   settings, normalize, saveLocal, useSettings, hashPin, QUESTION_TEMPLATES, fromTemplate, normalizeQuestion,
@@ -9,7 +9,6 @@ import {
 } from './settings.js';
 import { normalizeTag } from './match.js';
 import * as fx from './transitions.js';
-import { saveFile } from './files.js';
 import { builtIn, LANGS } from './i18n.js';
 import { runChecks, stopChecks, readerTapped } from './checks.js';
 import { can, FREE_LIMITS, PAYWALL } from './plans.js';
@@ -27,14 +26,14 @@ const DECLINE_PRESETS = [
 ];
 
 const STEPS = {
-  device: { title: 'This tablet', hint: 'Camera, reader, internet' },
+  device: { title: 'This tablet', hint: 'Camera, reader, network' },
   company: { title: 'Company', hint: 'Name and brand color' },
   agreement: { title: 'License agreement', hint: 'Read and accept' },
   admin: { title: 'Admin login', hint: 'Name and PIN' },
   logo: { title: 'Logo', hint: 'Optional' },
   badges: { title: 'Visitor badges', hint: 'NFC or RFID' },
-  storage: { title: 'Records', hint: 'This tablet or Google Sheets' },
-  connect: CONFIG.BOX ? { title: 'Connect', hint: 'Your Raspberry Pi or PC' } : { title: 'Connect Google Sheets', hint: 'About 5 minutes' },
+  storage: { title: 'Records', hint: 'This tablet or a Raspberry Pi' },
+  connect: { title: 'Connect', hint: 'Your Raspberry Pi' },
   screening: { title: 'Screening questions', hint: 'Decline or alert' },
   hosts: { title: 'Hosts', hint: 'Optional' },
   touches: { title: 'Finishing touches', hint: 'Optional' },
@@ -43,15 +42,13 @@ const STEPS = {
 
 const TIPS = {
   device: ['Use the tablet where it will stand, with the badge reader plugged in.', 'In the Android app, Android asks for the camera once: tap Allow.', 'You can run this check again any time: Admin → Settings → Diagnostics.'],
-  company: ['Everything here can be changed later: hold the logo on the welcome screen, then Settings.', 'Setting up another tablet? Import a settings file, or connect it to the same Google Sheet.'],
-  agreement: ['Your visitor records stay on this tablet or in your own Google account. The seller never receives them.', 'Questions about the agreement? Ask the seller before you accept.'],
+  company: ['Everything here can be changed later: hold the logo on the welcome screen, then Settings.', 'Setting up another tablet? Import a settings file, or connect it to the same Raspberry Pi.'],
+  agreement: ['Your visitor records stay on this tablet or on your own Raspberry Pi. The seller never receives them.', 'Questions about the agreement? Ask the seller before you accept.'],
   admin: ['The PIN is only stored as a one-way code, never as the digits themselves.', 'After 10 wrong tries the PIN pad locks for 10 minutes.', 'The admin screen closes itself after 3 minutes without a touch.'],
   logo: ['Most design tools (Canva, Figma, Illustrator, Photoshop) can export a PNG with a transparent background.', 'Large files are fine: the kiosk shrinks them.', 'No logo? The kiosk shows your company name in your brand color instead.'],
   badges: ['Generic USB or Bluetooth NFC/RFID readers that "type" the card number work without drivers.', 'The kiosk tells a card tap apart from typing by its speed.', 'A badge is released when its visitor taps it on the way out.'],
-  storage: ['Both options are free.', 'With Google Sheets, the tablet keeps working through Wi-Fi drops and sends everything when it\'s back.', 'Switching later means starting setup again on this tablet.'],
-  connect: CONFIG.BOX
-    ? ['Records stay on your Raspberry Pi or PC. The website only passes requests along.', 'To add a tablet or another computer, use Admin → Settings → Connect another tablet.', "It doesn't send emails yet: alerts show in the admin screen (Needs attention)."]
-    : ['Records go straight from the tablet to your own sheet. There are no servers in between.', 'The first tablet to connect becomes the owner. To add more, use Admin → Settings → Connect another tablet.', 'Free Google accounts can send about 100 alert emails a day.'],
+  storage: ['With a Raspberry Pi, a tablet keeps working through network drops and sends everything when it\'s back.', 'Switching later means starting setup again on this tablet.'],
+  connect: ['Records stay on your Raspberry Pi, in your office. Nothing is sent to the internet except the emails you choose.', 'To add a tablet or an office computer, use Admin → Settings → Connect another tablet.', 'Emails are sent from the email account set on the Pi: Admin → Settings → Email.'],
   screening: ['Questions asked once are saved with the visitor. Mark a question "Every visit" to ask returning visitors again.', 'Declined visitors only see your general message. Admins see the answers.', 'Every override records the admin\'s name and reason.'],
   hosts: ['You can add people later in the admin screen → Settings → Hosts.', 'Hosts without an email address are still suggested to visitors.', 'A visitor who types a name that isn\'t on the list can still sign in.'],
   touches: ['Quick entry needs a photo of every new visitor.', 'Quick entry is opt-in for each visitor, and they can ask the front desk to delete it.'],
@@ -86,12 +83,12 @@ export function openSetup(opts = {}) {
   saved = false;
   draft = clone(settings());
   if (!edit) {
-    if (connected()) draft.storage = 'cloud';
+    if (connected()) draft.storage = 'pi';
     if (!draft.screening.declineMessage) draft.screening.declineMessage = DEFAULT_DECLINE;
   }
   extra = {
     pinTouched: false, badges: [], badgeWarned: false,
-    key: generateKey(), cloud: null, joining: false,
+    cloud: null, joining: false,
     screeningOn: activeCount(draft) > 0, editing: null, logoNote: null,
   };
   flow = edit ? [edit] : buildFlow();
@@ -115,20 +112,13 @@ function renderAgreement() {
 function buildFlow() {
   if (extra?.joining) return ['connect'];
   // With licensing on, the business accepts the license agreement after giving its name.
-  const f = [...(CONFIG.BOX && !window.isSecureContext ? [] : ['device']), 'company', ...(PAYWALL.enabled ? ['agreement'] : []), 'admin', 'logo', 'badges', 'storage'];
-  if (draft.storage === 'cloud') f.push('connect');
+  const f = [...(MODE === 'pi' && !window.isSecureContext ? [] : ['device']), 'company', ...(PAYWALL.enabled ? ['agreement'] : []), 'admin', 'logo', 'badges', 'storage'];
+  if (draft.storage === 'pi') f.push('connect');
   f.push('screening', 'hosts', 'touches', 'ready');
   return f;
 }
 
 const activeCount = (s) => s.screening.questions.filter((q) => q.text).length;
-
-function generateKey() {
-  const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
-  const bytes = new Uint8Array(32);
-  crypto.getRandomValues(bytes);
-  return [...bytes].map((b) => abc[b % abc.length]).join('');
-}
 
 // ------------------------------------------------------------------ filling the form from the draft
 
@@ -151,13 +141,12 @@ function fillForm() {
   renderBadgePanel();
   renderChoice('[data-storage-choice]', draft.storage);
   $$('[data-storage-choice] .option').forEach((o) => { o.disabled = connected() || !!edit; });
-  $('[data-storage-choice] .option[data-value="cloud"]').classList.toggle('pro-locked', !can('cloud'));
+  $('[data-storage-choice] .option[data-value="pi"]').classList.toggle('pro-locked', !can('cloud'));
   $('[data-lang-toggle="es"]').classList.toggle('pro-locked', !can('languages'));
   $('[data-quick-toggle]').classList.toggle('pro-locked', !can('quickEntry'));
   $('[data-notify-toggle]').classList.toggle('pro-locked', !can('hostEmails'));
   $('[data-summary-toggle]').classList.toggle('pro-locked', !can('dailySummary'));
   $('[data-storage-builtin]').hidden = !connected();
-  if (CONFIG.BOX) $('[data-storage-builtin]').textContent = 'This kiosk is connected to your Raspberry Pi or PC, so records are kept there.';
   renderConnect();
   renderChoice('[data-screening-choice]', extra.screeningOn ? 'yes' : 'no');
   renderBuilder();
@@ -184,9 +173,11 @@ function render({ instant = false, back = false } = {}) {
   else if (from !== to) fx.step(from, to, back);
   body().scrollTop = 0;
   ctx.kb.close();
+  ctx.stopScan?.();
   // Two fields share the alert addresses (screening alerts and the daily summary).
   field('s-alerts').value = draft.screening.alertEmails;
   field('s-summary-to').value = draft.screening.alertEmails;
+  field('s-export-to').value = draft.exportEmail.to;
   $('[data-setup-error]').textContent = '';
 
   const visible = flow.filter((s) => s !== 'ready');
@@ -259,7 +250,7 @@ function validate(name) {
     return error('No badges registered yet. You can add them later in the admin screen → Badges. Tap Continue again to go on without them.');
   }
   if (name === 'hosts' && val('s-host-name') && !addHost()) return false;
-  if (name === 'connect' && !extra.cloud) return error('Connect to your Google Sheet first, or go back and choose "On this tablet".');
+  if (name === 'connect' && !extra.cloud) return error('Connect to your Raspberry Pi first, or go back and choose "On this tablet".');
   if (name === 'screening' && extra.screeningOn) {
     const qs = draft.screening.questions;
     if (!qs.length) return error('Add at least one question, or choose "No extra questions".');
@@ -272,7 +263,13 @@ function validate(name) {
     const bad = draft.screening.alertEmails.split(/[\s,;]+/).filter(Boolean).filter((e) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
     if (bad.length) return error(`Check this email address: ${bad[0]}`, field('s-alerts'));
   }
-  if (name === 'touches' && draft.storage === 'cloud' && draft.endOfDay && draft.dailySummary) {
+  if (name === 'touches' && draft.exportEmail.every !== 'off') {
+    const list = draft.exportEmail.to.split(/[\s,;]+/).filter(Boolean);
+    const bad = list.filter((e) => !EMAIL_RE.test(e));
+    if (!list.length) return error('Add who to email the visitor records to, or choose "Don\'t ask".', field('s-export-to'));
+    if (bad.length) return error(`Check this email address: ${bad[0]}`, field('s-export-to'));
+  }
+  if (name === 'touches' && draft.storage === 'pi' && draft.endOfDay && draft.dailySummary) {
     const list = draft.screening.alertEmails.split(/[\s,;]+/).filter(Boolean);
     const bad = list.filter((e) => !EMAIL_RE.test(e));
     if (!list.length) return error('Add an email address for the daily summary, or turn the summary off.', field('s-summary-to'));
@@ -286,17 +283,17 @@ const easyPin = (p) => /^(\d)\1+$/.test(p) || '01234567890123'.includes(p) || '9
 async function onNext() {
   const name = flow[idx];
   if (edit === 'device') { leaveChecks(); ctx.done({ toAdmin: true, cancelled: true }); return; }
-  if (name === 'ready') { ctx.done({ reload: draft.storage === 'cloud' && MODE !== 'cloud' }); return; }
+  if (name === 'ready') { ctx.done({ reload: draft.storage === 'pi' && MODE !== 'pi' }); return; }
   if (!validate(name)) return;
   if (edit) { await saveEdit(); return; }
   if (name === 'connect' && extra.joining) {
     if (extra.cloud.setupComplete) { join(); return; }
-    // The sheet isn't set up yet: carry on with the full setup, already connected.
+    // The Raspberry Pi isn't set up yet: carry on with the full setup, already connected.
     extra.joining = false;
     flow = buildFlow();
     idx = 0;
     render();
-    ctx.toast("Connected. This sheet isn't set up yet, so let's set it up now.");
+    ctx.toast("Connected. This Raspberry Pi isn't set up yet, so let's set it up now.");
     return;
   }
   if (flow[idx + 1] === 'ready') { if (await finish()) go(1); return; }
@@ -333,7 +330,7 @@ async function finish() {
         ctx.busy(false);
         idx = flow.indexOf('admin');
         render({ back: true });
-        error("This sheet already has an admin PIN, and that isn't it. Enter the PIN that was set on the first tablet.", field('s-pin'));
+        error("This Raspberry Pi already has an admin PIN, and that isn't it. Enter the PIN that was set on the first tablet.", field('s-pin'));
         return false;
       }
       tok = login.token;
@@ -352,7 +349,7 @@ async function finish() {
     return true;
   } catch (err) {
     console.error(err);
-    error(err.code === 'too_big' ? 'The logo is too large to save. Try a smaller PNG.' : "Couldn't save to your Google Sheet. Check the internet connection and try again.");
+    error(err.code === 'too_big' ? 'The logo is too large to save. Try a smaller PNG.' : "Couldn't save to your Raspberry Pi. Check it's switched on and connected to the office network, and try again.");
     return false;
   } finally {
     saved = true;
@@ -374,10 +371,10 @@ async function saveEdit() {
     }
     const logoChanged = edit === 'logo';
     const toSave = clone(s);
-    if (MODE === 'cloud') toSave.org.logo = '';
+    if (MODE === 'pi') toSave.org.logo = '';
     const r = await call('adminSaveSettings', { token, settings: toSave, ...(logoChanged ? { logo: s.org.logo || '' } : {}) });
     if (!r.ok) throw new Error(r.error);
-    useSettings(s, { cache: MODE === 'cloud' });
+    useSettings(s, { cache: MODE === 'pi' });
     ctx.toast('Saved.');
     ctx.done({ toAdmin: true });
   } catch (err) {
@@ -388,7 +385,7 @@ async function saveEdit() {
   }
 }
 
-/** A second tablet joining a sheet that's already set up: use the sheet's settings. */
+/** A second tablet joining a Raspberry Pi that's already set up: use the settings saved on it. */
 function join() {
   const { api, key } = extra.cloud;
   if (!CONFIG.BUILT_IN) saveConnection(api, key);
@@ -522,20 +519,26 @@ export async function setupTap(tag) {
   renderBadgePanel();
 }
 
-// ------------------------------------------------------------------ Google Sheets
+// ------------------------------------------------------------------ connecting to a Raspberry Pi
 
-const URL_RE = /^https:\/\/script\.google\.com\/(?:a\/macros\/[^/]+|macros)\/s\/[\w-]+\/exec$/;
+/** Reads a Raspberry Pi's setup link (http://…/web/?api=…&key=…), or just its address (…/box/<id>). */
+export function readSetupLink(text) {
+  const t = String(text || '').trim();
+  if (PI_API_RE.test(t)) return { api: t, key: '' };
+  try {
+    const u = new URL(t);
+    const api = u.searchParams.get('api') || '';
+    if (PI_API_RE.test(api)) return { api, key: u.searchParams.get('key') || '' };
+  } catch { /* not a link */ }
+  return null;
+}
 
 function renderConnect() {
   const builtIn = connected();
-  if (CONFIG.BOX) {
-    $('[data-sstep="connect"] h2').textContent = 'Connect to your Raspberry Pi or PC';
-    $('[data-sstep="connect"] > .hint').textContent = 'It keeps the records. Visitors\' phones and this screen reach it through your website.';
-  }
-  const guide = $('[data-sstep="connect"] .guide');
-  guide.hidden = builtIn;
+  $('[data-connect-how]').hidden = builtIn;
   field('s-url').closest('.field').hidden = builtIn;
   $('[data-paste-url]').closest('.row-actions').hidden = builtIn;
+  $('[data-scan-url]').hidden = builtIn || !('BarcodeDetector' in window);
   $('[data-key-field]').hidden = !extra.needKey;
   status(extra.cloudStatus || null);
 }
@@ -557,7 +560,7 @@ async function autoConnect() {
 
 async function connect(api, key) {
   extra.connecting = true;
-  status({ html: `<strong>Connecting…</strong>Talking to your ${CONFIG.BOX ? 'Raspberry Pi or PC' : 'Google Sheet'}.` });
+  status({ html: '<strong>Connecting…</strong>Talking to your Raspberry Pi.' });
   let res;
   try {
     res = await callBackend(api, key, 'claim');
@@ -565,74 +568,38 @@ async function connect(api, key) {
     extra.connecting = false;
     status({
       kind: 'err',
-      html: `<strong>Couldn't reach the script</strong>Check these, then tap Connect again:<ul>
-        <li>In the deployment, <em>Who has access</em> is <kbd>Anyone</kbd> (not "Only myself").</li>
-        <li>You copied the <em>Web app</em> URL ending in <code>/exec</code>, not the editor's address.</li>
-        <li>If you changed the script, deploy a new version: <kbd>Deploy</kbd> → <kbd>Manage deployments</kbd> → edit → <kbd>New version</kbd>.</li>
-        <li>This tablet is online.</li></ul>`,
+      html: `<strong>Couldn't reach the Raspberry Pi</strong>Check these, then tap Connect again:<ul>
+        <li>The Pi is switched on, and its network cable is plugged into your office network.</li>
+        <li>This tablet is on the office network (not the visitor Wi-Fi).</li>
+        <li>The link is the newest one from the Pi. If the office router gave the Pi a new address, get the link again (setup-link.html in its records folder), and reserve its address in the router.</li></ul>`,
     });
     return;
   }
   extra.connecting = false;
   if (!res.ok) {
-    if (res.error === 'claimed' && CONFIG.BOX) {
-      status({ kind: 'err', html: "<strong>This link's key doesn't match your Raspberry Pi or PC</strong>Open the setup link it shows (in its window, or setup-link.html in its records folder) on this tablet or computer." });
-    } else if (res.error === 'box_offline' || res.error === 'box_timeout') {
-      status({ kind: 'err', html: "<strong>Your Raspberry Pi or PC isn't answering</strong>Check it's switched on, connected to the internet, and running Visitor Sign-In, then tap Continue again." });
-    } else if (res.error === 'claimed') {
+    if (res.error === 'claimed' || res.error === 'bad_key' || res.error === 'kiosk_key') {
       extra.needKey = true;
       renderConnect();
-      status({ kind: 'err', html: '<strong>This sheet is already connected to another tablet</strong>Enter that tablet\'s kiosk key below and tap Connect again. On the first tablet: admin screen → Settings → Connect another tablet.' });
-    } else if (res.error === 'kiosk_key') {
-      status({ kind: 'err', html: '<strong>This sheet has an older kiosk script</strong>Copy the script again (step 2), paste it over the old code, then deploy a new version: <kbd>Deploy</kbd> → <kbd>Manage deployments</kbd> → edit → <kbd>New version</kbd>.' });
+      status({ kind: 'err', html: "<strong>That key doesn't match this Raspberry Pi</strong>Use the whole setup link from the Pi (the key is at its end), or type the key below." });
     } else {
-      status({ kind: 'err', html: `<strong>The script answered with a problem</strong>${esc(res.error || 'unknown')}. Copy the script again and redeploy it.` });
+      status({ kind: 'err', html: `<strong>The Raspberry Pi answered with a problem</strong>${esc(res.error || 'unknown')}. Install the latest Visitor Sign-In on it, then try again.` });
     }
     return;
   }
   extra.cloud = { api, key, ...res };
+  extra.needKey = false;
+  $('[data-key-field]').hidden = true;
   $('[data-setup-error]').textContent = '';
   const already = res.setupComplete && !edit;
-  if (res.backend === 'box') {
-    status({
-      kind: 'ok',
-      html: `<strong>Connected to "${esc(res.sheetName || 'your Raspberry Pi or PC')}"</strong>${already
-        ? 'It is already set up. Use its settings here, or carry on to replace them with this setup.'
-        : 'Visitors, visits, badges and photos are kept on it, and visitors\' phones reach it through your website.'}`
-        + (already ? '<div class="row-actions"><button type="button" class="btn-primary" data-use-sheet>Use the settings saved on it</button></div>' : ''),
-    });
-    $('[data-use-sheet]')?.addEventListener('click', join);
-    if (extra.joining) { $('[data-setup-next]').hidden = false; $('[data-setup-next]').textContent = res.setupComplete ? 'Use these settings' : 'Continue'; }
-    return;
-  }
   status({
     kind: 'ok',
-    html: `<strong>Connected to "${esc(res.sheetName || 'your sheet')}"</strong>${already
-      ? 'This sheet is already set up for a kiosk. Use its settings on this tablet, or carry on to replace them with this setup.'
-      : 'Visitors, visits and badges will be saved to its tabs, and photos to a folder in your Google Drive.'}`
-      + (already ? '<div class="row-actions"><button type="button" class="btn-primary" data-use-sheet>Use the settings saved in this sheet</button></div>' : ''),
+    html: `<strong>Connected to "${esc(res.sheetName || 'your Raspberry Pi')}"</strong>${already
+      ? 'It is already set up. Use its settings on this tablet, or carry on to replace them with this setup.'
+      : 'Visitors, visits, badges and photos will be kept on it, for every tablet connected to it.'}`
+      + (already ? '<div class="row-actions"><button type="button" class="btn-primary" data-use-pi>Use the settings saved on it</button></div>' : ''),
   });
-  $('[data-use-sheet]')?.addEventListener('click', join);
+  $('[data-use-pi]')?.addEventListener('click', join);
   if (extra.joining) { $('[data-setup-next]').hidden = false; $('[data-setup-next]').textContent = res.setupComplete ? 'Use these settings' : 'Continue'; }
-}
-
-async function copyScript() {
-  const { BACKEND_CODE } = await import('./backend-code.js');
-  try {
-    await navigator.clipboard.writeText(BACKEND_CODE);
-    ctx.toast('Script copied. Paste it into the Apps Script editor, replacing everything there.');
-  } catch {
-    downloadScript(BACKEND_CODE);
-    ctx.toast("Copying isn't allowed here, so the script was downloaded instead.");
-  }
-}
-
-async function downloadScript(code) {
-  const text = code || (await import('./backend-code.js')).BACKEND_CODE;
-  try {
-    const where = await saveFile('Code.gs', text);
-    if (!code) ctx.toast(`Code.gs saved to ${where}.`);
-  } catch { ctx.toast("Couldn't save the file on this tablet. Use Copy the script instead."); }
 }
 
 // ------------------------------------------------------------------ screening questions
@@ -645,9 +612,9 @@ function renderBuilder() {
   $('[data-qlist]').innerHTML = qs.map((q, i) => questionCard(q, i, qs.length)).join('');
   $('[data-decline-message]').textContent = fill(draft.screening.declineMessage, draft);
   $('[data-decline-presets]').innerHTML = DECLINE_PRESETS.map((m, i) => `<button type="button" class="chip${m === draft.screening.declineMessage ? ' on' : ''}" data-decline-preset="${i}">${['Standard', 'Please wait for staff', 'Speak with the front desk'][i]}</button>`).join('');
-  const cloud = draft.storage === 'cloud' && !CONFIG.BOX; // emails need Google Sheets
-  $('[data-alert-field]').hidden = !cloud;
-  $('[data-alert-local]').hidden = cloud;
+  const pi = draft.storage === 'pi'; // the Raspberry Pi sends the emails
+  $('[data-alert-field]').hidden = !pi;
+  $('[data-alert-local]').hidden = pi;
 }
 
 function questionCard(q, i, n) {
@@ -700,11 +667,11 @@ function renderHosts() {
       <span class="who"><strong>${esc(h.name)}</strong><small>${h.email ? esc(h.email) : 'No email: suggested to visitors only'}</small></span>
       <button type="button" data-unhost="${i}" aria-label="Remove ${esc(h.name)}">×</button></li>`).join('')
     || '<li class="empty hint small">Nobody added yet. Visitors can still type any name.</li>';
-  const cloud = draft.storage === 'cloud' && !CONFIG.BOX; // emails need Google Sheets
+  const pi = draft.storage === 'pi'; // the Raspberry Pi sends the emails
   const t = $('[data-notify-toggle]');
-  t.hidden = !cloud;
+  t.hidden = !pi;
   t.setAttribute('aria-checked', String(!!draft.notifyHosts));
-  $('[data-notify-local]').hidden = cloud;
+  $('[data-notify-local]').hidden = pi;
 }
 
 /** Adds (or updates) the host typed into the two fields. Returns false and shows why when it can't. */
@@ -755,15 +722,23 @@ function renderTouches() {
     b.setAttribute('aria-checked', String(on));
   });
   $('[data-sign-choice]').classList.toggle('pro-locked', !can('signatures'));
-  const emailToggle = $('[data-sign-email-toggle]');
-  emailToggle.hidden = draft.storage !== 'cloud' || CONFIG.BOX || draft.signature.mode === 'off';
-  emailToggle.setAttribute('aria-checked', String(!!draft.signature.emailCopy));
   $$('[data-retention-choice] button').forEach((b) => {
     const on = Number(b.dataset.value) === (draft.retentionDays || 0);
     b.classList.toggle('on', on);
     b.setAttribute('aria-checked', String(on));
   });
-  $('[data-summary-box]').hidden = !(draft.storage === 'cloud' && !CONFIG.BOX && draft.endOfDay);
+  $('[data-summary-box]').hidden = !(draft.storage === 'pi' && draft.endOfDay);
+  // Emailing the records: the Raspberry Pi sends them by itself; a tablet asks staff now and then.
+  $('[data-export-hint]').textContent = draft.storage === 'pi'
+    ? 'The Raspberry Pi emails the visits since the last time as a spreadsheet (CSV) to the people below, by itself, from the email account set in Admin → Settings → Email.'
+    : 'The records are kept on this tablet. Every so often, it asks staff to email the visits as a spreadsheet (CSV) to the people below, from the email app signed in on the tablet. Staff answer with one tap, after the admin PIN.';
+  $('[data-export-every] [data-value="off"]').textContent = draft.storage === 'pi' ? "Don't email" : "Don't ask";
+  $$('[data-export-every] button').forEach((b) => {
+    const on = b.dataset.value === draft.exportEmail.every;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-checked', String(on));
+  });
+  $('[data-export-to-field]').hidden = draft.exportEmail.every === 'off';
   $('[data-summary-toggle]').setAttribute('aria-checked', String(!!draft.dailySummary));
   $('[data-summary-to]').hidden = !draft.dailySummary;
   renderLanguages();
@@ -833,32 +808,31 @@ function renderReady() {
     ...(PAYWALL.enabled ? [['License agreement', s.agreement.by ? `Accepted by ${s.agreement.by}` : 'Not accepted yet', `Version ${s.agreement.version || AGREEMENT_VERSION}. Read it again in Admin → Settings → License.`]] : []),
     ['Visitor badges', s.badges ? `Yes${extra.badges.length ? `: ${extra.badges.length} registered` : ''}` : s.passes ? `Numbered passes${extra.passCount ? `: V1 to V${extra.passCount}` : ''}` : 'No badges',
       s.badges ? 'Visitors tap a badge to finish signing in, and again to sign out.' : s.passes ? 'The kiosk tells each visitor which pass to take, and asks for it back when they sign out.' : 'Visitors sign in and out on the screen.'],
-    CONFIG.BOX ? ['Records', `Raspberry Pi or PC: "${esc(extra.cloud?.sheetName || 'yours')}"`, 'Photos are kept on it too. Keep it switched on and online.']
-      : ['Records', s.storage === 'cloud' ? `Google Sheets: "${esc(extra.cloud?.sheetName || 'your sheet')}"` : 'On this tablet', s.storage === 'cloud' ? 'Photos go to your Google Drive.' : 'Kept privately on this tablet.'],
+    s.storage === 'pi' ? ['Records', `Raspberry Pi: "${esc(extra.cloud?.sheetName || 'yours')}"`, 'Photos are kept on it too, with a backup every night once it is set in Admin → Settings.']
+      : ['Records', 'On this tablet', 'Kept privately on this tablet.'],
     ['Screening', qs.length ? `${qs.length} question${qs.length > 1 ? 's' : ''}` : 'No extra questions',
-      qs.length ? [declines && `${declines} can decline`, flags && `${flags} alert staff`, !CONFIG.BOX && s.screening.alertEmails && `emails to ${s.screening.alertEmails}`].filter(Boolean).join(' · ') : ''],
+      qs.length ? [declines && `${declines} can decline`, flags && `${flags} alert staff`, s.storage === 'pi' && s.screening.alertEmails && `emails to ${s.screening.alertEmails}`].filter(Boolean).join(' · ') : ''],
     ['Hosts', s.hosts.length ? `${s.hosts.length} ${s.hosts.length > 1 ? 'people' : 'person'}` : 'None listed',
-      s.hosts.length ? (s.storage === 'cloud' && !CONFIG.BOX && s.notifyHosts && s.hosts.some((h) => h.email) ? 'Suggested to visitors, and emailed when their visitor arrives.' : 'Suggested to visitors as they type.') : 'Visitors type the name of the person they\'re visiting.'],
+      s.hosts.length ? (s.storage === 'pi' && s.notifyHosts && s.hosts.some((h) => h.email) ? 'Suggested to visitors, and emailed when their visitor arrives.' : 'Suggested to visitors as they type.') : 'Visitors type the name of the person they\'re visiting.'],
     ['Photos', { all: 'Every new visitor', declined: 'Declined visitors only', off: 'No photos' }[s.photos], s.quickEntry && s.photos === 'all' ? 'Quick entry is on for returning visitors who opt in.' : ''],
-    ['Signature', { off: 'Tick box only', new: 'New visitors sign the rules', every: 'Visitors sign the rules every visit' }[s.signature.mode],
-      s.signature.mode !== 'off' && s.storage === 'cloud' && !CONFIG.BOX && s.signature.emailCopy ? 'Visitors can have the signed copy emailed to them.' : ''],
+    ['Signature', { off: 'Tick box only', new: 'New visitors sign the rules', every: 'Visitors sign the rules every visit' }[s.signature.mode], ''],
+    ['Records by email', s.exportEmail.every === 'off' ? 'Not emailed' : `${{ daily: 'Every day', weekly: 'Every week', monthly: 'Every month' }[s.exportEmail.every]}, to ${esc(s.exportEmail.to)}`,
+      s.exportEmail.every === 'off' ? '' : s.storage === 'pi' ? 'Sent by the Raspberry Pi, once its email account is set in Admin → Settings → Email.' : 'The kiosk asks staff first, and sends it from the tablet\'s email app.'],
     ['Records kept', s.retentionDays ? `${{ 30: '30 days', 90: '90 days', 180: '6 months', 365: '1 year', 730: '2 years' }[s.retentionDays]}, then deleted` : 'Until you delete them', ''],
     ['Languages', s.languages.map((c) => LANGS[c]).join(', '), s.languages.length > 1 ? 'Visitors choose on the welcome screen.' : ''],
     ['End of day', s.endOfDay ? `Everyone is signed out at ${esc(timeLabel(s.endOfDay))}` : 'Visitors stay signed in until they sign out',
-      s.endOfDay && s.storage === 'cloud' && !CONFIG.BOX && s.dailySummary ? `A daily summary is emailed to ${s.screening.alertEmails}.` : ''],
+      s.endOfDay && s.storage === 'pi' && s.dailySummary ? `A daily summary is emailed to ${s.screening.alertEmails}.` : ''],
   ];
   $('[data-summary]').innerHTML = rows.map(([k, v, sub]) => `<li><span class="k">${esc(k)}</span><span class="v">${v}${sub ? `<small>${esc(sub)}</small>` : ''}</span></li>`).join('');
   const steps = [
-    ['Put the tablet at your entrance', 'Keep it plugged in. In the Android app, kiosk mode keeps visitors in the app. On an iPad, turn on Guided Access (Settings → Accessibility).'],
+    ['Put the tablet at your entrance', 'Keep it plugged in. Kiosk mode keeps visitors in the app.'],
     ['Try it once yourself', 'Tap the welcome screen and sign in as a visitor, so you see exactly what your visitors see.'],
   ];
   if (s.badges) steps.push(['Keep the badges by the reader', 'Visitors pick one up, tap it to finish signing in, and tap it again when they leave.']);
-  if (declines) steps.push(['Know what happens when someone is declined', `They see your polite message${s.photos !== 'off' ? ' after a quick photo' : ''}. ${s.storage === 'cloud' && !CONFIG.BOX && s.screening.alertEmails ? `An email goes to ${s.screening.alertEmails}. ` : ''}It shows in the admin screen under Needs attention, where you can let them in, or use "Staff override" on the kiosk.`]);
-  steps.push(CONFIG.BOX
-    ? ['Keep your Raspberry Pi or PC switched on', 'It keeps the records and answers visitors\' phones. To open the admin screen from another computer, open its setup link there.']
-    : s.storage === 'cloud'
-    ? ['Bookmark your Google Sheet', 'The Visits tab fills in live. Share the sheet with colleagues who need to see who\'s on site.']
-    : ['Remember where the records are', 'Everything is on this tablet. The admin screen shows who\'s inside and lets you export the settings as a backup.']);
+  if (declines) steps.push(['Know what happens when someone is declined', `They see your polite message${s.photos !== 'off' ? ' after a quick photo' : ''}. ${s.storage === 'pi' && s.screening.alertEmails ? `An email goes to ${s.screening.alertEmails}. ` : ''}It shows in the admin screen under Needs attention, where you can let them in, or use "Staff override" on the kiosk.`]);
+  steps.push(s.storage === 'pi'
+    ? ['Set up the Raspberry Pi\'s email and backups', 'Admin → Settings → Email: the account it sends from, then "Send a test email". Admin → Settings → Backups: a USB stick, a shared folder, or both. Keep the Pi switched on.']
+    : ['Remember where the records are', 'Everything is on this tablet. The admin screen shows who\'s inside and lets you export the records and settings.']);
   $('[data-next-steps]').innerHTML = steps.map(([t, d]) => `<li><strong>${esc(t)}</strong>${esc(d)}</li>`).join('');
 }
 
@@ -888,6 +862,7 @@ function wire() {
       case 's-admin': draft.admin.name = v; break;
       case 's-pin': case 's-pin2': renderPinChecks(); break;
       case 's-alerts': case 's-summary-to': draft.screening.alertEmails = v; break;
+      case 's-export-to': draft.exportEmail = { ...draft.exportEmail, to: v }; break;
       case 's-key': break;
       case 'tr': {
         const key = extra.trKeys?.[Number(t.dataset.tr)];
@@ -935,7 +910,7 @@ function wire() {
     if (!file) return;
     try {
       const s = parseImport(await file.text());
-      draft = { ...s, storage: connected() ? 'cloud' : s.storage };
+      draft = { ...s, storage: connected() ? 'pi' : s.storage };
       extra.screeningOn = activeCount(draft) > 0;
       flow = buildFlow();
       fillForm();
@@ -980,7 +955,7 @@ function wire() {
   $('[data-storage-choice]').addEventListener('click', (e) => {
     const o = e.target.closest('.option');
     if (!o || o.disabled) return;
-    if (o.dataset.value === 'cloud' && !can('cloud')) { ctx.upgrade('cloud'); return; }
+    if (o.dataset.value === 'pi' && !can('cloud')) { ctx.upgrade('cloud'); return; }
     draft.storage = o.dataset.value;
     renderChoice('[data-storage-choice]', draft.storage);
     const at = flow[idx];
@@ -991,26 +966,26 @@ function wire() {
     render({ instant: true });
   });
 
-  $('[data-copy-script]').addEventListener('click', copyScript);
-  $('[data-download-script]').addEventListener('click', () => downloadScript());
   $('[data-paste-url]').addEventListener('click', async () => {
     try {
       const text = (await navigator.clipboard.readText()).trim();
       if (text) { field('s-url').value = text; field('s-url').dispatchEvent(new Event('input', { bubbles: true })); }
-    } catch { ctx.toast("Pasting isn't allowed here. Tap the field and type the URL, or open this setup on a computer."); }
+    } catch { ctx.toast("Pasting isn't allowed here. Scan the setup link's QR code, or type it."); }
+  });
+  $('[data-scan-url]').addEventListener('click', async () => {
+    try {
+      const hit = await ctx.scanQr($('[data-video="connect"]'), (v) => !!readSetupLink(v));
+      if (hit) { field('s-url').value = hit; $('[data-connect]').click(); }
+    } catch { ctx.stopScan(); ctx.toast("The camera couldn't scan here. Paste the setup link, or type it."); }
   });
   $('[data-connect]').addEventListener('click', () => {
     ctx.kb.close();
-    const api = val('s-url');
-    if (!URL_RE.test(api)) {
-      if (/docs\.google\.com/.test(api)) error("That's the link to the spreadsheet itself. Use the Web app URL from Deploy → Manage deployments (it ends in /exec).", field('s-url'));
-      else if (/\/dev$/.test(api)) error("That's the test URL ending in /dev. Use the Web app URL ending in /exec.", field('s-url'));
-      else error('The Web app URL should look like https://script.google.com/macros/s/…/exec', field('s-url'));
-      return;
-    }
-    const key = extra.needKey ? val('s-key') : extra.key;
-    if (extra.needKey && !/^[A-Za-z0-9-]{24,64}$/.test(key)) { error("That doesn't look like a kiosk key.", field('s-key')); return; }
-    connect(api, key);
+    const link = readSetupLink(val('s-url'));
+    if (!link) { error("That isn't a Raspberry Pi setup link. It looks like http://192.168.1.20:8080/web/?api=…&key=…", field('s-url')); return; }
+    const key = extra.needKey && val('s-key') ? val('s-key') : link.key;
+    if (!key) { extra.needKey = true; renderConnect(); error('Enter the kiosk key too: it is at the end of the setup link, after key=.', field('s-key')); return; }
+    if (!/^[A-Za-z0-9-]{24,64}$/.test(key)) { error("That doesn't look like a kiosk key.", field('s-key')); return; }
+    connect(link.api, key);
   });
 
   $('[data-screening-choice]').addEventListener('click', (e) => {
@@ -1141,10 +1116,6 @@ function wire() {
     draft.signature = { ...draft.signature, mode: b.dataset.value };
     renderTouches();
   });
-  $('[data-sign-email-toggle]').addEventListener('click', () => {
-    draft.signature = { ...draft.signature, emailCopy: !draft.signature.emailCopy };
-    renderTouches();
-  });
   $('[data-retention-choice]').addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
@@ -1156,6 +1127,13 @@ function wire() {
     draft.languages = draft.languages.includes('es') ? ['en'] : ['en', 'es'];
     renderLanguages();
   });
+  $('[data-export-every]').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    draft.exportEmail = { ...draft.exportEmail, every: b.dataset.value };
+    renderTouches();
+    if (b.dataset.value !== 'off' && !draft.exportEmail.to) setTimeout(() => ctx.kb.open(field('s-export-to')), 50);
+  });
   $('[data-summary-toggle]').addEventListener('click', () => {
     if (!draft.dailySummary && !can('dailySummary')) { ctx.upgrade('dailySummary'); return; }
     draft.dailySummary = !draft.dailySummary;
@@ -1163,14 +1141,14 @@ function wire() {
     if (draft.dailySummary && !draft.screening.alertEmails) setTimeout(() => ctx.kb.open(field('s-summary-to')), 50);
   });
 
-  // "Already set up on another tablet?" from the first step: connect straight to the sheet.
+  // "Already set up on another tablet?" from the first step: connect straight to the Raspberry Pi.
   const joinLink = document.createElement('p');
   joinLink.className = 'setup-import';
-  joinLink.innerHTML = 'Already using this kiosk on another tablet with Google Sheets? <button type="button" class="link" data-setup-join>Connect this tablet to the same sheet</button>';
+  joinLink.innerHTML = 'Already using Visitor Sign-In on another tablet with a Raspberry Pi? <button type="button" class="link" data-setup-join>Connect this tablet to the same Pi</button>';
   stepEl('company').appendChild(joinLink);
   $('[data-setup-join]').addEventListener('click', () => {
     extra.joining = true;
-    draft.storage = 'cloud';
+    draft.storage = 'pi';
     flow = ['connect'];
     idx = 0;
     render();
